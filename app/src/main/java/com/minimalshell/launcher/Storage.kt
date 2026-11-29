@@ -21,6 +21,10 @@ class Storage(context: Context) {
         get() = prefs.getBoolean("friction_enabled", true)
         set(value) = prefs.edit().putBoolean("friction_enabled", value).apply()
 
+    var directCallEnabled: Boolean
+        get() = prefs.getBoolean("direct_call_enabled", true)
+        set(value) = prefs.edit().putBoolean("direct_call_enabled", value).apply()
+
     var seededDefaults: Boolean
         get() = prefs.getBoolean("seeded_defaults", false)
         set(value) = prefs.edit().putBoolean("seeded_defaults", value).apply()

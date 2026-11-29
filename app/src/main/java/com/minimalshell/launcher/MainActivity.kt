@@ -64,6 +64,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_CONTACTS = 101
+        private const val REQ_CALL_PHONE = 102
     }
 
     private lateinit var storage: Storage
@@ -76,6 +77,7 @@ class MainActivity : Activity() {
     private var drawerFilteredApps: List<AppEntry> = emptyList()
     private var inlineMatchedApps: List<AppEntry> = emptyList()
     private var pendingContactCommand: CommandAction? = null
+    private var pendingCallNumber: String? = null
 
     // Torch state
     private var cameraManager: CameraManager? = null
@@ -232,18 +234,35 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_CONTACTS) {
-            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-            val pending = pendingContactCommand
-            pendingContactCommand = null
-            if (granted && pending != null) {
-                when (pending) {
-                    is CommandAction.Call -> executeCall(pending.target)
-                    is CommandAction.Message -> executeMessage(pending.target, pending.body)
-                    else -> {}
+        when (requestCode) {
+            REQ_CONTACTS -> {
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                val pending = pendingContactCommand
+                pendingContactCommand = null
+                if (granted && pending != null) {
+                    when (pending) {
+                        is CommandAction.Call -> executeCall(pending.target)
+                        is CommandAction.Message -> executeMessage(pending.target, pending.body)
+                        else -> {}
+                    }
+                } else if (!granted) {
+                    Toast.makeText(this, "Contacts permission denied — use phone numbers directly", Toast.LENGTH_SHORT).show()
                 }
-            } else if (!granted) {
-                Toast.makeText(this, "Contacts permission denied — use phone numbers directly", Toast.LENGTH_SHORT).show()
+            }
+            REQ_CALL_PHONE -> {
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                val number = pendingCallNumber
+                pendingCallNumber = null
+                if (number != null) {
+                    if (granted) {
+                        placeDirectCall(number)
+                    } else {
+                        Toast.makeText(this, "Call permission denied — opening dialer instead", Toast.LENGTH_SHORT).show()
+                        openDialer(number)
+                    }
+                } else if (settingsLayer.visibility == View.VISIBLE) {
+                    renderSettingsScreen()
+                }
             }
         }
     }
@@ -1221,6 +1240,28 @@ class MainActivity : Activity() {
     }
 
     private fun dialNumber(number: String) {
+        if (!storage.directCallEnabled) {
+            openDialer(number)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+            placeDirectCall(number)
+        } else {
+            pendingCallNumber = number
+            requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_CALL_PHONE)
+        }
+    }
+
+    private fun placeDirectCall(number: String) {
+        val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
+        runCatching { startActivity(callIntent) }
+            .onFailure {
+                // Emergency numbers or carrier restrictions require the dialer UI
+                openDialer(number)
+            }
+    }
+
+    private fun openDialer(number: String) {
         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(number)}"))
         safeStartActivity(intent, "No dialer app found")
     }
@@ -1662,6 +1703,30 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Contacts lookup already enabled", Toast.LENGTH_SHORT).show()
             }
         })
+        val directCallRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        directCallRow.addView(TextView(this).apply {
+            text = "Direct call (skip dialer on call command)"
+            textSize = 14f
+            typeface = activeTheme.primaryTypeface()
+            setTextColor(activeTheme.textPrimary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        directCallRow.addView(Switch(this).apply {
+            isChecked = storage.directCallEnabled
+            setOnCheckedChangeListener { _, checked ->
+                storage.directCallEnabled = checked
+                if (checked && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+                    pendingCallNumber = null
+                    requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_CALL_PHONE)
+                }
+            }
+        })
+        settingsContent.addView(directCallRow)
 
         addSectionTitle("DISPLAY THEME")
         Themes.ALL.forEach { t ->

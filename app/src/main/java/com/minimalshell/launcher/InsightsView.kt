@@ -26,6 +26,23 @@ class InsightsView(
     private var currentRange = InsightsRange.TODAY
     private var currentTheme = Themes.PHOSPHOR_CRT
     private var currentFont = FontOverrides.THEME
+    private var insetTopPx = 0
+    private var insetBottomPx = 0
+    private var insetLeftPx = 0
+    private var insetRightPx = 0
+
+    fun setSystemInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        insetLeftPx = left
+        insetTopPx = top
+        insetRightPx = right
+        insetBottomPx = bottom
+        rootCol.setPadding(
+            context.dp(20) + insetLeftPx,
+            context.dp(20) + insetTopPx,
+            context.dp(20) + insetRightPx,
+            context.dp(32) + insetBottomPx
+        )
+    }
 
     init {
         visibility = View.GONE
@@ -172,7 +189,7 @@ class InsightsView(
                 textSize = 11f
                 letterSpacing = 0.08f
                 gravity = Gravity.CENTER
-                typeface = if (active) Typeface.create("monospace", Typeface.BOLD) else currentTheme.monoTypeface(context)
+                typeface = if (active) currentTheme.monoBoldTypeface(context) else currentTheme.monoTypeface(context)
                 setTextColor(if (active) currentTheme.accentText else currentTheme.textSecondary)
                 setBackgroundColor(if (active) currentTheme.accent else Color.TRANSPARENT)
                 setPadding(0, context.dp(10), 0, context.dp(10))
@@ -212,7 +229,7 @@ class InsightsView(
             textSize = 11f
             letterSpacing = 0.1f
             gravity = Gravity.CENTER
-            typeface = Typeface.create("monospace", Typeface.BOLD)
+            typeface = currentTheme.monoBoldTypeface(context)
             setTextColor(currentTheme.accentText)
             background = context.roundedDrawable(
                 currentTheme.accent, Color.TRANSPARENT, minOf(currentTheme.cornerRadiusDp, 6), 0
@@ -230,7 +247,7 @@ class InsightsView(
             this.text = text
             textSize = 11f
             letterSpacing = 0.12f
-            typeface = Typeface.create("monospace", Typeface.BOLD)
+            typeface = currentTheme.monoBoldTypeface(context)
             setTextColor(currentTheme.accentText)
             background = context.roundedDrawable(
                 currentTheme.accent, Color.TRANSPARENT, minOf(currentTheme.cornerRadiusDp, 3), 0
@@ -261,7 +278,7 @@ class InsightsView(
         row.addView(TextView(context).apply {
             text = value
             textSize = 26f
-            typeface = Typeface.create("monospace", Typeface.BOLD)
+            typeface = currentTheme.monoBoldTypeface(context)
             setTextColor(currentTheme.textPrimary)
         })
         rootCol.addView(row, LinearLayout.LayoutParams(
@@ -360,7 +377,7 @@ class InsightsView(
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = theme.textSecondary
             textSize = context.dp(10).toFloat()
-            typeface = Typeface.MONOSPACE
+            typeface = theme.monoTypeface(context)
         }
 
         override fun onDraw(canvas: Canvas) {

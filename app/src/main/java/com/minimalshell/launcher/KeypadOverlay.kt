@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
@@ -47,7 +48,7 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
         appView.setPadding(0, context.dp(6), 0, context.dp(14))
 
         codeDisplay.textSize = 30f
-        codeDisplay.typeface = Typeface.MONOSPACE
+        codeDisplay.typeface = theme.monoBoldTypeface(context)
         codeDisplay.letterSpacing = 0.25f
         codeDisplay.gravity = Gravity.CENTER
         codeDisplay.setPadding(context.dp(16), context.dp(10), context.dp(16), context.dp(10))
@@ -94,8 +95,15 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
         codeDisplay.text = targetCode
         updateDots()
 
+        alpha = 0f
+        card.scaleX = 0.95f
+        card.scaleY = 0.95f
         visibility = View.VISIBLE
         bringToFront()
+        animate().cancel()
+        card.animate().cancel()
+        animate().alpha(1f).setDuration(110L).start()
+        card.animate().scaleX(1f).scaleY(1f).setDuration(120L).setInterpolator(DecelerateInterpolator()).start()
     }
 
     fun dismiss(countAsAvoided: Boolean) {
@@ -114,7 +122,7 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
             strokeDp = 1
         )
         titleView.setTextColor(theme.accent)
-        titleView.typeface = theme.monoTypeface(context)
+        titleView.typeface = theme.monoBoldTypeface(context)
         appView.setTextColor(theme.textPrimary)
         appView.typeface = theme.uiTypeface(context, fontOverride)
         codeDisplay.setTextColor(theme.textPrimary)
@@ -138,7 +146,7 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
                 typeface = Typeface.MONOSPACE
                 gravity = Gravity.CENTER
                 setTextColor(if (key == "✕") theme.accent else theme.textPrimary)
-                background = context.roundedDrawable(theme.surface, theme.border, keyRadius, 1)
+                background = context.themeCardDrawable(theme, radiusDp = keyRadius)
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     handleKey(key)

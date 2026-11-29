@@ -11,6 +11,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.util.TypedValue
 
 enum class BackdropStyle {
@@ -332,11 +333,113 @@ object Themes {
 fun LauncherTheme.uiTypeface(context: Context, override: String = FontOverrides.THEME): Typeface =
     FontManager.uiTypeface(context, this, override)
 
+fun LauncherTheme.boldTypeface(context: Context, override: String = FontOverrides.THEME): Typeface =
+    FontManager.boldTypeface(context, this, override)
+
 fun LauncherTheme.clockTypeface(context: Context, override: String = FontOverrides.THEME): Typeface =
     FontManager.clockTypeface(context, this, override)
 
 fun LauncherTheme.monoTypeface(context: Context): Typeface =
-    FontManager.monoTypeface(context)
+    FontManager.monoTypeface(context, bold = false)
+
+fun LauncherTheme.monoBoldTypeface(context: Context): Typeface =
+    FontManager.monoTypeface(context, bold = true)
+
+fun blendColors(base: Int, mix: Int, ratio: Float): Int {
+    val t = ratio.coerceIn(0f, 1f)
+    val inv = 1f - t
+    val a = (Color.alpha(base) * inv + Color.alpha(mix) * t).toInt().coerceIn(0, 255)
+    val r = (Color.red(base) * inv + Color.red(mix) * t).toInt().coerceIn(0, 255)
+    val g = (Color.green(base) * inv + Color.green(mix) * t).toInt().coerceIn(0, 255)
+    val b = (Color.blue(base) * inv + Color.blue(mix) * t).toInt().coerceIn(0, 255)
+    return Color.argb(a, r, g, b)
+}
+
+fun Context.pressableDrawable(
+    fillColor: Int,
+    strokeColor: Int = Color.TRANSPARENT,
+    pressedFillColor: Int,
+    pressedStrokeColor: Int = strokeColor,
+    radiusDp: Int = 12,
+    strokeDp: Int = 1
+): StateListDrawable = StateListDrawable().apply {
+    addState(
+        intArrayOf(android.R.attr.state_pressed),
+        roundedDrawable(pressedFillColor, pressedStrokeColor, radiusDp, strokeDp)
+    )
+    addState(
+        intArrayOf(),
+        roundedDrawable(fillColor, strokeColor, radiusDp, strokeDp)
+    )
+}
+
+fun Context.themeCardDrawable(
+    theme: LauncherTheme,
+    radiusDp: Int = minOf(theme.cornerRadiusDp, 12),
+    selected: Boolean = false,
+    strokeDp: Int = if (selected) 2 else 1
+): StateListDrawable {
+    val pressedFill = blendColors(theme.surface, theme.accent, if (theme.isLight) 0.14f else 0.18f)
+    val normalStroke = if (selected) theme.accent else theme.border
+    return pressableDrawable(
+        fillColor = theme.surface,
+        strokeColor = normalStroke,
+        pressedFillColor = pressedFill,
+        pressedStrokeColor = theme.accent,
+        radiusDp = radiusDp,
+        strokeDp = strokeDp
+    )
+}
+
+fun Context.themeAccentDrawable(
+    theme: LauncherTheme,
+    radiusDp: Int = minOf(theme.cornerRadiusDp, 12)
+): StateListDrawable {
+    val pressedFill = blendColors(theme.accent, theme.bg, 0.22f)
+    return pressableDrawable(
+        fillColor = theme.accent,
+        strokeColor = Color.TRANSPARENT,
+        pressedFillColor = pressedFill,
+        pressedStrokeColor = Color.TRANSPARENT,
+        radiusDp = radiusDp,
+        strokeDp = 0
+    )
+}
+
+fun Context.themeTilePressDrawable(
+    theme: LauncherTheme,
+    radiusDp: Int = minOf(theme.cornerRadiusDp, 14)
+): StateListDrawable {
+    val pressedFill = Color.argb(
+        if (theme.isLight) 42 else 55,
+        Color.red(theme.accent),
+        Color.green(theme.accent),
+        Color.blue(theme.accent)
+    )
+    return pressableDrawable(
+        fillColor = Color.TRANSPARENT,
+        strokeColor = Color.TRANSPARENT,
+        pressedFillColor = pressedFill,
+        pressedStrokeColor = theme.border,
+        radiusDp = radiusDp,
+        strokeDp = 1
+    )
+}
+
+fun Context.sheetBackgroundDrawable(
+    fillColor: Int,
+    strokeColor: Int,
+    topRadiusDp: Int,
+    strokeDp: Int = 1
+): GradientDrawable = GradientDrawable().apply {
+    shape = GradientDrawable.RECTANGLE
+    setColor(fillColor)
+    val r = dp(topRadiusDp).toFloat()
+    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+    if (strokeColor != Color.TRANSPARENT && strokeDp > 0) {
+        setStroke(dp(strokeDp), strokeColor)
+    }
+}
 
 fun Context.dp(value: Int): Int = TypedValue.applyDimension(
     TypedValue.COMPLEX_UNIT_DIP,

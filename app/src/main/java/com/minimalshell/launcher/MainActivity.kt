@@ -2,7 +2,9 @@ package com.minimalshell.launcher
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
+import android.view.WindowInsets
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -128,7 +130,15 @@ class MainActivity : Activity() {
     private lateinit var hubLayer: LinearLayout
     private lateinit var insightsView: InsightsView
     private lateinit var settingsLayer: ScrollView
+    private lateinit var themedSheetOverlay: ThemedSheetOverlay
     private lateinit var keypadOverlay: KeypadOverlay
+
+    // Dynamic system bar / notch / IME insets (API 30+ edge-to-edge)
+    private var insetLeftPx = 0
+    private var insetTopPx = 0
+    private var insetRightPx = 0
+    private var insetBottomPx = 0
+    private var insetImeBottomPx = 0
 
     // Home UI components
     private lateinit var clockText: TextView
@@ -241,6 +251,7 @@ class MainActivity : Activity() {
         })
 
         buildUI()
+        setupEdgeToEdgeInsets()
         applyThemeToUI()
         bgExecutor.execute { bundledIconEngine.ensureLoaded() }
         loadInstalledApps()
@@ -257,7 +268,10 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (hubLayer.visibility == View.VISIBLE || insightsView.visibility == View.VISIBLE) {
+        if (!themedSheetOverlay.isVisible() &&
+            keypadOverlay.visibility != View.VISIBLE &&
+            (hubLayer.visibility == View.VISIBLE || insightsView.visibility == View.VISIBLE)
+        ) {
             if (overlayBackSwipeDetector.onTouchEvent(ev)) {
                 val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
                 super.dispatchTouchEvent(cancel)
@@ -404,6 +418,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             keypadOverlay.visibility == View.VISIBLE -> keypadOverlay.dismiss(countAsAvoided = true)
+            themedSheetOverlay.isVisible() -> themedSheetOverlay.dismiss()
             insightsView.visibility == View.VISIBLE -> showHome()
             settingsLayer.visibility == View.VISIBLE -> showHome()
             drawerLayer.visibility == View.VISIBLE -> showHome()
@@ -423,6 +438,7 @@ class MainActivity : Activity() {
             hubLayer.visibility != View.VISIBLE &&
             insightsView.visibility != View.VISIBLE &&
             settingsLayer.visibility != View.VISIBLE &&
+            !themedSheetOverlay.isVisible() &&
             keypadOverlay.visibility != View.VISIBLE
 
     private fun isFocusActive(): Boolean = storage.focusEndTimeMillis > System.currentTimeMillis()
@@ -544,6 +560,7 @@ class MainActivity : Activity() {
             }
         )
         buildSettingsLayer()
+        themedSheetOverlay = ThemedSheetOverlay(this)
         keypadOverlay = KeypadOverlay(this)
 
         val match = FrameLayout.LayoutParams(
@@ -554,9 +571,62 @@ class MainActivity : Activity() {
         rootFrame.addView(hubLayer, match)
         rootFrame.addView(insightsView, match)
         rootFrame.addView(settingsLayer, match)
+        rootFrame.addView(themedSheetOverlay, match)
         rootFrame.addView(keypadOverlay, match)
 
         setContentView(rootFrame)
+    }
+
+    private fun setupEdgeToEdgeInsets() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+            rootFrame.setOnApplyWindowInsetsListener { _, insets ->
+                val sys = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                )
+                val ime = insets.getInsets(WindowInsets.Type.ime())
+                insetLeftPx = sys.left
+                insetTopPx = sys.top
+                insetRightPx = sys.right
+                insetBottomPx = sys.bottom
+                insetImeBottomPx = maxOf(sys.bottom, ime.bottom)
+                applySystemInsets()
+                WindowInsets.CONSUMED
+            }
+            rootFrame.requestApplyInsets()
+        }
+    }
+
+    private fun applySystemInsets() {
+        homeLayer.setPadding(
+            dp(20) + insetLeftPx,
+            dp(16) + insetTopPx,
+            dp(20) + insetRightPx,
+            dp(14) + insetImeBottomPx
+        )
+        drawerLayer.setPadding(
+            dp(18) + insetLeftPx,
+            dp(14) + insetTopPx,
+            dp(8) + insetRightPx,
+            dp(12) + insetImeBottomPx
+        )
+        hubLayer.setPadding(
+            dp(20) + insetLeftPx,
+            dp(16) + insetTopPx,
+            dp(20) + insetRightPx,
+            dp(16) + insetBottomPx
+        )
+        insightsView.setSystemInsets(insetLeftPx, insetTopPx, insetRightPx, insetBottomPx)
+        settingsContent.setPadding(
+            dp(20) + insetLeftPx,
+            dp(16) + insetTopPx,
+            dp(20) + insetRightPx,
+            dp(32) + insetBottomPx
+        )
+        themedSheetOverlay.setSystemInsets(insetLeftPx, insetRightPx, insetImeBottomPx)
+        keypadOverlay.setPadding(insetLeftPx, insetTopPx, insetRightPx, insetBottomPx)
     }
 
     private fun buildHomeLayer() {
@@ -921,12 +991,19 @@ class MainActivity : Activity() {
     }
 
     private fun currentUiFont(): Typeface = activeTheme.uiTypeface(this, storage.fontOverride)
+    private fun currentBoldFont(): Typeface = activeTheme.boldTypeface(this, storage.fontOverride)
     private fun currentClockFont(): Typeface = activeTheme.clockTypeface(this, storage.fontOverride)
     private fun currentMonoFont(): Typeface = activeTheme.monoTypeface(this)
+    private fun currentMonoBoldFont(): Typeface = activeTheme.monoBoldTypeface(this)
 
     private fun applyThemeToUI() {
-        window.statusBarColor = activeTheme.bg
-        window.navigationBarColor = activeTheme.bg
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        } else {
+            window.statusBarColor = activeTheme.bg
+            window.navigationBarColor = activeTheme.bg
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -965,9 +1042,9 @@ class MainActivity : Activity() {
         focusPill.setTextColor(activeTheme.accentText)
         focusPill.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(radius, 12), 0)
 
-        hubBadgeBtn.typeface = currentMonoFont()
+        hubBadgeBtn.typeface = currentMonoBoldFont()
         hubBadgeBtn.setTextColor(activeTheme.textPrimary)
-        hubBadgeBtn.background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(radius, 12), 1)
+        hubBadgeBtn.background = themeCardDrawable(activeTheme, minOf(radius, 12))
 
         settingsIconBtn.setTextColor(activeTheme.textSecondary)
 
@@ -1012,10 +1089,17 @@ class MainActivity : Activity() {
     private fun updateSendButtonState(active: Boolean) {
         val radius = minOf(activeTheme.cornerRadiusDp + 2, 18)
         if (active) {
-            commandSendBtn.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, radius, 0)
+            commandSendBtn.background = themeAccentDrawable(activeTheme, radius)
             commandSendBtn.setTextColor(activeTheme.accentText)
         } else {
-            commandSendBtn.background = roundedDrawable(activeTheme.bg, activeTheme.border, radius, 1)
+            commandSendBtn.background = pressableDrawable(
+                fillColor = activeTheme.bg,
+                strokeColor = activeTheme.border,
+                pressedFillColor = activeTheme.surface,
+                pressedStrokeColor = activeTheme.accent,
+                radiusDp = radius,
+                strokeDp = 1
+            )
             commandSendBtn.setTextColor(activeTheme.textSecondary)
         }
     }
@@ -1040,14 +1124,16 @@ class MainActivity : Activity() {
                 textSize = 12f
                 typeface = currentUiFont()
                 setTextColor(if (isTorchActive) activeTheme.accentText else activeTheme.textSecondary)
-                background = roundedDrawable(
-                    if (isTorchActive) activeTheme.accent else activeTheme.surface,
-                    if (isTorchActive) Color.TRANSPARENT else activeTheme.border,
-                    chipRadius,
-                    if (isTorchActive) 0 else 1
-                )
+                background = if (isTorchActive) {
+                    themeAccentDrawable(activeTheme, chipRadius)
+                } else {
+                    themeCardDrawable(activeTheme, chipRadius)
+                }
                 setPadding(dp(12), dp(6), dp(12), dp(6))
-                setOnClickListener { action() }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    action()
+                }
             }
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1226,10 +1312,12 @@ class MainActivity : Activity() {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
+                    background = themeTilePressDrawable(activeTheme)
                     setPadding(dp(4), dp(6), dp(4), dp(6))
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener { launchDirectly(app) }
                     setOnLongClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         showAppOptionsDialog(app)
                         true
                     }
@@ -1954,7 +2042,7 @@ class MainActivity : Activity() {
         entries.forEach { entry ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 14), 1)
+                background = themeCardDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 14))
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 setOnClickListener {
                     val sent = runCatching {
@@ -2017,35 +2105,32 @@ class MainActivity : Activity() {
     }
 
     private fun showHubEntryOptions(entry: NotificationEntry) {
-        val options = arrayOf(
-            "Dismiss notification",
-            "Mute ${entry.appLabel} in Hub"
-        )
-        AlertDialog.Builder(this)
-            .setTitle(entry.appLabel)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> NotificationHubService.dismiss(entry.key)
-                    1 -> {
-                        val muted = storage.getMutedHubPackages()
-                        muted.add(entry.packageName)
-                        storage.saveMutedHubPackages(muted)
-                        updateHubBadge()
-                        renderHubContent()
-                        Toast.makeText(this, "${entry.appLabel} muted in Hub", Toast.LENGTH_SHORT).show()
-                    }
+        themedSheetOverlay.showActionSheet(
+            title = entry.appLabel,
+            subtitle = entry.title.takeIf { it.isNotBlank() },
+            actions = listOf(
+                SheetAction("Dismiss notification") {
+                    NotificationHubService.dismiss(entry.key)
+                },
+                SheetAction("Mute ${entry.appLabel} in Hub", accent = true) {
+                    val muted = storage.getMutedHubPackages()
+                    muted.add(entry.packageName)
+                    storage.saveMutedHubPackages(muted)
+                    updateHubBadge()
+                    renderHubContent()
+                    Toast.makeText(this, "${entry.appLabel} muted in Hub", Toast.LENGTH_SHORT).show()
                 }
-            }
-            .show()
+            ),
+            theme = activeTheme,
+            fontOverride = storage.fontOverride
+        )
     }
 
     private fun openInsights() {
         hideKeyboard()
-        insightsView.visibility = View.VISIBLE
-        drawerLayer.visibility = View.GONE
-        hubLayer.visibility = View.GONE
-        settingsLayer.visibility = View.GONE
+        themedSheetOverlay.dismissImmediate()
         loadInsights(activeInsightsRange)
+        showOverlayLayer(insightsView, fromOffsetX = 0f, fromOffsetY = dp(18).toFloat())
     }
 
     private fun loadInsights(range: InsightsRange) {
@@ -2093,30 +2178,30 @@ class MainActivity : Activity() {
         val pinnedIdx = pinned.indexOf(app.packageName)
         val isPinned = pinnedIdx >= 0
 
-        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        val actions = mutableListOf<SheetAction>()
         if (isPinned) {
             if (pinnedIdx > 0) {
-                actions.add("Move Earlier" to {
+                actions.add(SheetAction("Move Earlier") {
                     Collections.swap(pinned, pinnedIdx, pinnedIdx - 1)
                     storage.savePinnedPackages(pinned)
                     renderEssentials()
                 })
             }
             if (pinnedIdx < pinned.lastIndex) {
-                actions.add("Move Later" to {
+                actions.add(SheetAction("Move Later") {
                     Collections.swap(pinned, pinnedIdx, pinnedIdx + 1)
                     storage.savePinnedPackages(pinned)
                     renderEssentials()
                 })
             }
-            actions.add("Unpin from Home" to {
+            actions.add(SheetAction("Unpin from Home") {
                 pinned.remove(app.packageName)
                 storage.savePinnedPackages(pinned)
                 renderEssentials()
                 refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
             })
         } else {
-            actions.add("Pin to Home (Essential)" to {
+            actions.add(SheetAction("Pin to Home (Essential)", accent = true) {
                 pinned.add(app.packageName)
                 storage.savePinnedPackages(pinned)
                 renderEssentials()
@@ -2124,12 +2209,12 @@ class MainActivity : Activity() {
             })
         }
 
-        actions.add("Change Icon" to {
+        actions.add(SheetAction("Change Icon") {
             val extPack = activeExternalPack()
             if (extPack != null) showExternalIconPickerDialog(app, extPack) else showBuiltInIconPickerDialog(app)
         })
-        actions.add("Rename App" to { showRenameDialog(app) })
-        actions.add("Hide App" to {
+        actions.add(SheetAction("Rename App") { showRenameDialog(app) })
+        actions.add(SheetAction("Hide App") {
             val hidden = storage.getHiddenPackages()
             hidden.add(app.packageName)
             storage.saveHiddenPackages(hidden)
@@ -2140,19 +2225,20 @@ class MainActivity : Activity() {
             renderEssentials()
             refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
         })
-        actions.add("App Info" to {
+        actions.add(SheetAction("App Info") {
             val infoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:${app.packageName}")
             }
             safeStartActivity(infoIntent, "Cannot open App Info")
         })
 
-        AlertDialog.Builder(this)
-            .setTitle(app.label)
-            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
-                actions.getOrNull(which)?.second?.invoke()
-            }
-            .show()
+        themedSheetOverlay.showActionSheet(
+            title = app.label,
+            subtitle = if (app.label != app.originalLabel) app.originalLabel else null,
+            actions = actions,
+            theme = activeTheme,
+            fontOverride = storage.fontOverride
+        )
     }
 
     // Searchable built-in picker across all bundled Arcticons + 42 categories!
@@ -2170,8 +2256,6 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(activeTheme.bg)
-            setPadding(dp(14), dp(12), dp(14), dp(10))
         }
 
         val searchBox = EditText(this).apply {
@@ -2197,15 +2281,14 @@ class MainActivity : Activity() {
         root.addView(statusText)
 
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300))
         }
         val gridCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         scroll.addView(gridCol)
         root.addView(scroll)
-
-        var dialog: AlertDialog? = null
 
         fun renderMatches(query: String) {
             gridCol.removeAllViews()
@@ -2235,6 +2318,7 @@ class MainActivity : Activity() {
                     val cell = LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
                         gravity = Gravity.CENTER_HORIZONTAL
+                        background = themeTilePressDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 10))
                         setPadding(dp(2), dp(4), dp(2), dp(4))
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         setOnClickListener {
@@ -2242,7 +2326,7 @@ class MainActivity : Activity() {
                             iconCache.invalidate()
                             renderEssentials()
                             refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-                            dialog?.dismiss()
+                            themedSheetOverlay.dismiss()
                         }
                     }
                     val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
@@ -2278,18 +2362,19 @@ class MainActivity : Activity() {
 
         renderMatches("")
 
-        dialog = AlertDialog.Builder(this)
-            .setTitle("Icon for ${app.label}")
-            .setView(root)
-            .setNeutralButton("Reset Auto") { _, _ ->
+        themedSheetOverlay.showCustomSheet(
+            title = "Icon for ${app.label}",
+            contentView = root,
+            theme = activeTheme,
+            fontOverride = storage.fontOverride,
+            neutralLabel = "Reset Auto",
+            onNeutral = {
                 storage.setCustomIcon(app.packageName, null)
                 iconCache.invalidate()
                 renderEssentials()
                 refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
             }
-            .setNegativeButton("Cancel", null)
-            .create()
-        dialog.show()
+        )
     }
 
     private fun showExternalIconPickerDialog(app: AppEntry, packPkg: String) {
@@ -2299,8 +2384,6 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(activeTheme.bg)
-            setPadding(dp(14), dp(12), dp(14), dp(10))
         }
 
         val searchBox = EditText(this).apply {
@@ -2327,7 +2410,8 @@ class MainActivity : Activity() {
         root.addView(statusText)
 
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300))
         }
         val gridCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2335,7 +2419,6 @@ class MainActivity : Activity() {
         scroll.addView(gridCol)
         root.addView(scroll)
 
-        var dialog: AlertDialog? = null
         var loadedNames: List<String> = emptyList()
 
         fun renderMatches(query: String) {
@@ -2366,6 +2449,7 @@ class MainActivity : Activity() {
                     val cell = LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
                         gravity = Gravity.CENTER_HORIZONTAL
+                        background = themeTilePressDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 10))
                         setPadding(dp(2), dp(4), dp(2), dp(4))
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         setOnClickListener {
@@ -2373,7 +2457,7 @@ class MainActivity : Activity() {
                             iconCache.invalidate()
                             renderEssentials()
                             refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-                            dialog?.dismiss()
+                            themedSheetOverlay.dismiss()
                         }
                     }
                     val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
@@ -2407,18 +2491,19 @@ class MainActivity : Activity() {
             }
         })
 
-        dialog = AlertDialog.Builder(this)
-            .setTitle("Icon for ${app.label}")
-            .setView(root)
-            .setNeutralButton("Reset Auto") { _, _ ->
+        themedSheetOverlay.showCustomSheet(
+            title = "Icon for ${app.label}",
+            contentView = root,
+            theme = activeTheme,
+            fontOverride = storage.fontOverride,
+            neutralLabel = "Reset Auto",
+            onNeutral = {
                 storage.setCustomExternalIcon(packPkg, app.packageName, null)
                 iconCache.invalidate()
                 renderEssentials()
                 refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
             }
-            .setNegativeButton("Cancel", null)
-            .create()
-        dialog.show()
+        )
 
         bgExecutor.execute {
             val pack = iconPackManager.loadPackSync(packPkg)
@@ -2442,66 +2527,93 @@ class MainActivity : Activity() {
     }
 
     private fun showRenameDialog(app: AppEntry) {
-        val input = EditText(this).apply {
-            setText(app.label)
-            hint = app.originalLabel
-            setSingleLine(true)
-            setSelection(text.length)
-        }
-        val wrap = FrameLayout(this).apply {
-            setPadding(dp(20), dp(10), dp(20), 0)
-            addView(input)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Rename ${app.originalLabel}")
-            .setView(wrap)
-            .setPositiveButton("Save") { _, _ ->
-                storage.setCustomLabel(app.packageName, input.text.toString())
+        themedSheetOverlay.showTextInputSheet(
+            title = "Rename ${app.originalLabel}",
+            initialText = app.label,
+            hint = app.originalLabel,
+            theme = activeTheme,
+            fontOverride = storage.fontOverride,
+            onSave = { newLabel ->
+                storage.setCustomLabel(app.packageName, newLabel)
                 loadInstalledApps()
-            }
-            .setNeutralButton("Reset") { _, _ ->
+            },
+            onReset = {
                 storage.setCustomLabel(app.packageName, null)
                 loadInstalledApps()
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        )
+    }
+
+    private fun showOverlayLayer(target: View, fromOffsetX: Float, fromOffsetY: Float) {
+        val overlays = listOf(drawerLayer, hubLayer, insightsView, settingsLayer)
+        overlays.forEach { v ->
+            v.animate().cancel()
+            if (v !== target) {
+                v.visibility = View.GONE
+                v.alpha = 1f
+                v.translationX = 0f
+                v.translationY = 0f
+            }
+        }
+        target.alpha = 0f
+        target.translationX = fromOffsetX
+        target.translationY = fromOffsetY
+        target.visibility = View.VISIBLE
+        target.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .translationY(0f)
+            .setDuration(130L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    private fun hideOverlayLayer(v: View) {
+        if (v.visibility != View.VISIBLE) return
+        v.animate().cancel()
+        v.animate()
+            .alpha(0f)
+            .setDuration(100L)
+            .setInterpolator(AccelerateInterpolator())
+            .withEndAction {
+                v.visibility = View.GONE
+                v.alpha = 1f
+                v.translationX = 0f
+                v.translationY = 0f
+            }
+            .start()
     }
 
     private fun openDrawer() {
         hideKeyboard()
+        themedSheetOverlay.dismissImmediate()
         drawerSearchInput.setText("")
         refreshDrawerList("")
-        drawerLayer.visibility = View.VISIBLE
-        hubLayer.visibility = View.GONE
-        insightsView.visibility = View.GONE
-        settingsLayer.visibility = View.GONE
+        showOverlayLayer(drawerLayer, fromOffsetX = 0f, fromOffsetY = dp(24).toFloat())
     }
 
     private fun openHub() {
         hideKeyboard()
+        themedSheetOverlay.dismissImmediate()
         renderHubContent()
-        hubLayer.visibility = View.VISIBLE
-        drawerLayer.visibility = View.GONE
-        insightsView.visibility = View.GONE
-        settingsLayer.visibility = View.GONE
+        showOverlayLayer(hubLayer, fromOffsetX = -dp(24).toFloat(), fromOffsetY = 0f)
     }
 
     private fun openSettings() {
         hideKeyboard()
+        themedSheetOverlay.dismissImmediate()
         refreshInstalledIconPacks()
         renderSettingsScreen()
-        settingsLayer.visibility = View.VISIBLE
-        drawerLayer.visibility = View.GONE
-        hubLayer.visibility = View.GONE
-        insightsView.visibility = View.GONE
+        showOverlayLayer(settingsLayer, fromOffsetX = 0f, fromOffsetY = dp(18).toFloat())
     }
 
     private fun showHome() {
         hideKeyboard()
-        drawerLayer.visibility = View.GONE
-        hubLayer.visibility = View.GONE
-        insightsView.visibility = View.GONE
-        settingsLayer.visibility = View.GONE
+        themedSheetOverlay.dismissImmediate()
+        hideOverlayLayer(drawerLayer)
+        hideOverlayLayer(hubLayer)
+        hideOverlayLayer(insightsView)
+        hideOverlayLayer(settingsLayer)
         keypadOverlay.dismiss(countAsAvoided = false)
         renderGlance()
         renderEssentials()
@@ -2551,14 +2663,14 @@ class MainActivity : Activity() {
         val insightsBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(activeTheme.cornerRadiusDp, 12), 0)
+            background = themeAccentDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener { openInsights() }
         }
         insightsBtn.addView(TextView(this).apply {
             text = "Insights"
             textSize = 15f
-            typeface = currentMonoFont()
+            typeface = currentMonoBoldFont()
             setTextColor(activeTheme.accentText)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -2578,11 +2690,10 @@ class MainActivity : Activity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = roundedDrawable(
-                    activeTheme.surface,
-                    if (selected) activeTheme.accent else activeTheme.border,
-                    minOf(activeTheme.cornerRadiusDp, 12),
-                    if (selected) 2 else 1
+                background = themeCardDrawable(
+                    activeTheme,
+                    radiusDp = minOf(activeTheme.cornerRadiusDp, 12),
+                    selected = selected
                 )
                 setPadding(dp(12), dp(10), dp(14), dp(10))
                 setOnClickListener {
@@ -2612,7 +2723,7 @@ class MainActivity : Activity() {
             textCol.addView(TextView(this).apply {
                 text = t.label
                 textSize = 15.5f
-                typeface = t.uiTypeface(this@MainActivity, FontOverrides.THEME)
+                typeface = t.boldTypeface(this@MainActivity, FontOverrides.THEME)
                 setTextColor(if (selected) activeTheme.accent else activeTheme.textPrimary)
             })
             textCol.addView(TextView(this).apply {
@@ -2873,9 +2984,9 @@ class MainActivity : Activity() {
             text = "Set / Switch Default Home App"
             textSize = 15f
             gravity = Gravity.CENTER
-            typeface = currentUiFont()
+            typeface = currentBoldFont()
             setTextColor(activeTheme.accentText)
-            background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(activeTheme.cornerRadiusDp, 12), 0)
+            background = themeAccentDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
             setPadding(dp(14), dp(12), dp(14), dp(12))
             setOnClickListener {
                 safeStartActivity(Intent(Settings.ACTION_HOME_SETTINGS), "Open Android Settings > Default Apps")
@@ -2930,14 +3041,12 @@ class MainActivity : Activity() {
                 typeface = if (id == FontOverrides.THEME) currentUiFont()
                 else FontManager.previewTypeface(this@MainActivity, id)
                 setTextColor(if (selected) activeTheme.accentText else activeTheme.textPrimary)
-                background = roundedDrawable(
-                    if (selected) activeTheme.accent else activeTheme.surface,
-                    if (selected) Color.TRANSPARENT else activeTheme.border,
-                    r,
-                    if (selected) 0 else 1
-                )
+                background = if (selected) themeAccentDrawable(activeTheme, r) else themeCardDrawable(activeTheme, r)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
-                setOnClickListener { onSelect(id) }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    onSelect(id)
+                }
             }
             row.addView(tv, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2967,14 +3076,12 @@ class MainActivity : Activity() {
                 textSize = 12.5f
                 typeface = currentUiFont()
                 setTextColor(if (selected) activeTheme.accentText else activeTheme.textPrimary)
-                background = roundedDrawable(
-                    if (selected) activeTheme.accent else activeTheme.surface,
-                    if (selected) Color.TRANSPARENT else activeTheme.border,
-                    r,
-                    if (selected) 0 else 1
-                )
+                background = if (selected) themeAccentDrawable(activeTheme, r) else themeCardDrawable(activeTheme, r)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
-                setOnClickListener { onSelect(id) }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    onSelect(id)
+                }
             }
             row.addView(tv, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2990,9 +3097,12 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
         typeface = currentUiFont()
         setTextColor(activeTheme.textPrimary)
-        background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
+        background = themeCardDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
         setPadding(dp(12), dp(12), dp(12), dp(12))
-        setOnClickListener { onClick() }
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            onClick()
+        }
     }
 
     private fun makeToggleRow(label: String, initialValue: Boolean, onToggle: (Boolean) -> Unit): View {
@@ -3025,9 +3135,12 @@ class MainActivity : Activity() {
             textSize = 14f
             typeface = currentUiFont()
             setTextColor(activeTheme.textPrimary)
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
+            background = themeCardDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                onClick()
+            }
         }
         tv.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -3040,7 +3153,7 @@ class MainActivity : Activity() {
             text = title
             textSize = 11f
             letterSpacing = 0.14f
-            typeface = currentMonoFont()
+            typeface = currentMonoBoldFont()
             setTextColor(activeTheme.textSecondary)
             setPadding(dp(2), dp(18), 0, dp(8))
         })

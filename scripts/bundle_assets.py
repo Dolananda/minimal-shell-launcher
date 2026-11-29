@@ -24,12 +24,12 @@ ASSETS_FONTS = ASSETS_DIR / "fonts"
 # 1. Open-Source Studio Fonts (SIL OFL 1.1 via google/fonts)
 # ---------------------------------------------------------------------------
 FONT_SPECS = [
-    ("outfit.ttf", "outfit", ["static/Outfit-Regular.ttf", "Outfit[wght].ttf"]),
-    ("outfit_bold.ttf", "outfit", ["static/Outfit-SemiBold.ttf", "static/Outfit-Bold.ttf", "Outfit[wght].ttf"]),
-    ("space_grotesk.ttf", "spacegrotesk", ["static/SpaceGrotesk-Regular.ttf", "SpaceGrotesk[wght].ttf"]),
-    ("space_grotesk_bold.ttf", "spacegrotesk", ["static/SpaceGrotesk-Bold.ttf", "SpaceGrotesk[wght].ttf"]),
-    ("jetbrains_mono.ttf", "jetbrainsmono", ["fonts/ttf/JetBrainsMono-Regular.ttf", "JetBrainsMono[wght].ttf"]),
-    ("playfair.ttf", "playfairdisplay", ["static/PlayfairDisplay-Regular.ttf", "PlayfairDisplay[wght].ttf"]),
+    # Variable fonts (single file drives Light 300 / Regular 400 / SemiBold 650 / Bold 700 via Typeface.Builder)
+    ("outfit.ttf", "outfit", ["Outfit[wght].ttf", "static/Outfit-Regular.ttf"]),
+    ("space_grotesk.ttf", "spacegrotesk", ["SpaceGrotesk[wght].ttf", "static/SpaceGrotesk-Regular.ttf"]),
+    ("jetbrains_mono.ttf", "jetbrainsmono", ["JetBrainsMono[wght].ttf", "fonts/ttf/JetBrainsMono-Regular.ttf"]),
+    ("playfair.ttf", "playfairdisplay", ["PlayfairDisplay[wght].ttf", "static/PlayfairDisplay-Regular.ttf"]),
+    # Static fonts (separate regular + bold files)
     ("barlow_condensed.ttf", "barlowcondensed", ["BarlowCondensed-Medium.ttf", "BarlowCondensed-Regular.ttf"]),
     ("barlow_condensed_bold.ttf", "barlowcondensed", ["BarlowCondensed-Bold.ttf", "BarlowCondensed-Black.ttf"]),
     ("silkscreen.ttf", "silkscreen", ["Silkscreen-Regular.ttf"]),

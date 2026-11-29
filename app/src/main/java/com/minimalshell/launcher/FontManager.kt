@@ -11,7 +11,7 @@ object FontManager {
     private const val CUSTOM_FONT_FILE = "user_custom_font.ttf"
 
     fun clearCustomFontCache() {
-        cache.remove("custom")
+        cache.keys.filter { it.startsWith("custom") }.forEach { cache.remove(it) }
     }
 
     fun hasCustomFont(context: Context): Boolean {
@@ -23,79 +23,127 @@ object FontManager {
 
     fun uiTypeface(context: Context, theme: LauncherTheme, override: String): Typeface {
         if (override == FontOverrides.CUSTOM) {
-            loadCustom(context)?.let { return it }
+            loadCustom(context, bold = false)?.let { return it }
         }
         val key = if (override == FontOverrides.THEME) theme.uiFontKey else override
-        return loadByKey(context, key, bold = false)
+        return loadByKey(context, key, role = FontRole.BODY)
+    }
+
+    fun boldTypeface(context: Context, theme: LauncherTheme, override: String): Typeface {
+        if (override == FontOverrides.CUSTOM) {
+            loadCustom(context, bold = true)?.let { return it }
+        }
+        val key = if (override == FontOverrides.THEME) theme.uiFontKey else override
+        return loadByKey(context, key, role = FontRole.BOLD)
     }
 
     fun clockTypeface(context: Context, theme: LauncherTheme, override: String): Typeface {
         if (override == FontOverrides.CUSTOM) {
-            loadCustom(context)?.let { return it }
+            loadCustom(context, bold = false)?.let { return it }
         }
         val key = if (override == FontOverrides.THEME) theme.clockFontKey else override
-        return loadByKey(context, key, bold = true)
+        return loadByKey(context, key, role = FontRole.CLOCK)
     }
 
-    fun monoTypeface(context: Context): Typeface =
-        loadAsset(context, "fonts/jetbrains_mono.ttf") ?: Typeface.MONOSPACE
+    fun monoTypeface(context: Context, bold: Boolean = false): Typeface {
+        val weight = if (bold) 700 else 400
+        return loadVariableAsset(context, "fonts/jetbrains_mono.ttf", weight)
+            ?: Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
 
     fun previewTypeface(context: Context, fontKey: String): Typeface =
         if (fontKey == FontOverrides.CUSTOM) {
-            loadCustom(context) ?: Typeface.SANS_SERIF
+            loadCustom(context, bold = false) ?: Typeface.SANS_SERIF
         } else {
-            loadByKey(context, fontKey, bold = false)
+            loadByKey(context, fontKey, role = FontRole.BODY)
         }
 
-    private fun loadByKey(context: Context, key: String, bold: Boolean): Typeface {
+    private enum class FontRole { BODY, BOLD, CLOCK }
+
+    private fun loadByKey(context: Context, key: String, role: FontRole): Typeface {
         return when (key) {
             FontOverrides.OUTFIT -> {
-                val asset = if (bold) "fonts/outfit_bold.ttf" else "fonts/outfit.ttf"
-                loadAsset(context, asset)
-                    ?: loadAsset(context, "fonts/outfit.ttf")
-                    ?: Typeface.create("sans-serif-light", if (bold) Typeface.BOLD else Typeface.NORMAL)
+                val wght = when (role) {
+                    FontRole.CLOCK -> 300
+                    FontRole.BODY -> 400
+                    FontRole.BOLD -> 650
+                }
+                loadVariableAsset(context, "fonts/outfit.ttf", wght)
+                    ?: Typeface.create(
+                        if (role == FontRole.CLOCK) "sans-serif-thin" else "sans-serif-light",
+                        if (role == FontRole.BOLD) Typeface.BOLD else Typeface.NORMAL
+                    )
             }
             FontOverrides.SPACE -> {
-                val asset = if (bold) "fonts/space_grotesk_bold.ttf" else "fonts/space_grotesk.ttf"
-                loadAsset(context, asset)
-                    ?: loadAsset(context, "fonts/space_grotesk.ttf")
-                    ?: Typeface.create("sans-serif-condensed", if (bold) Typeface.BOLD else Typeface.NORMAL)
+                val wght = when (role) {
+                    FontRole.CLOCK -> 350
+                    FontRole.BODY -> 400
+                    FontRole.BOLD -> 700
+                }
+                loadVariableAsset(context, "fonts/space_grotesk.ttf", wght)
+                    ?: Typeface.create("sans-serif-condensed", if (role == FontRole.BOLD) Typeface.BOLD else Typeface.NORMAL)
             }
             FontOverrides.PLAYFAIR -> {
-                loadAsset(context, "fonts/playfair.ttf")
-                    ?: Typeface.create("serif", Typeface.NORMAL)
+                val wght = when (role) {
+                    FontRole.CLOCK -> 500
+                    FontRole.BODY -> 400
+                    FontRole.BOLD -> 700
+                }
+                loadVariableAsset(context, "fonts/playfair.ttf", wght)
+                    ?: Typeface.create("serif", if (role == FontRole.BOLD) Typeface.BOLD else Typeface.NORMAL)
             }
             FontOverrides.MONO -> {
-                loadAsset(context, "fonts/jetbrains_mono.ttf")
-                    ?: Typeface.create("monospace", if (bold) Typeface.BOLD else Typeface.NORMAL)
+                val wght = when (role) {
+                    FontRole.CLOCK -> 600
+                    FontRole.BODY -> 400
+                    FontRole.BOLD -> 700
+                }
+                loadVariableAsset(context, "fonts/jetbrains_mono.ttf", wght)
+                    ?: Typeface.create("monospace", if (role == FontRole.BODY) Typeface.NORMAL else Typeface.BOLD)
             }
             FontOverrides.CONDENSED -> {
-                val asset = if (bold) "fonts/barlow_condensed_bold.ttf" else "fonts/barlow_condensed.ttf"
-                loadAsset(context, asset)
-                    ?: loadAsset(context, "fonts/barlow_condensed.ttf")
-                    ?: Typeface.create("sans-serif-condensed", if (bold) Typeface.BOLD else Typeface.NORMAL)
+                val asset = if (role == FontRole.BODY) "fonts/barlow_condensed.ttf" else "fonts/barlow_condensed_bold.ttf"
+                loadStaticAsset(context, asset)
+                    ?: loadStaticAsset(context, "fonts/barlow_condensed.ttf")
+                    ?: Typeface.create("sans-serif-condensed", if (role == FontRole.BODY) Typeface.NORMAL else Typeface.BOLD)
             }
             FontOverrides.PIXEL -> {
-                loadAsset(context, "fonts/silkscreen.ttf")
+                loadStaticAsset(context, "fonts/silkscreen.ttf")
                     ?: Typeface.MONOSPACE
             }
-            else -> Typeface.SANS_SERIF
+            else -> Typeface.create(Typeface.SANS_SERIF, if (role == FontRole.BOLD) Typeface.BOLD else Typeface.NORMAL)
         }
     }
 
-    private fun loadAsset(context: Context, assetPath: String): Typeface? {
+    private fun loadVariableAsset(context: Context, assetPath: String, weight: Int): Typeface? {
+        val cacheKey = "$assetPath#$weight"
+        cache[cacheKey]?.let { return it }
+        val tf = runCatching {
+            Typeface.Builder(context.assets, assetPath)
+                .setFontVariationSettings("'wght' $weight")
+                .build()
+        }.getOrElse {
+            runCatching { Typeface.createFromAsset(context.assets, assetPath) }.getOrNull()
+        }
+        if (tf != null) cache[cacheKey] = tf
+        return tf
+    }
+
+    private fun loadStaticAsset(context: Context, assetPath: String): Typeface? {
         cache[assetPath]?.let { return it }
         val tf = runCatching { Typeface.createFromAsset(context.assets, assetPath) }.getOrNull()
         if (tf != null) cache[assetPath] = tf
         return tf
     }
 
-    private fun loadCustom(context: Context): Typeface? {
-        cache["custom"]?.let { return it }
+    private fun loadCustom(context: Context, bold: Boolean): Typeface? {
+        val key = if (bold) "custom#bold" else "custom#reg"
+        cache[key]?.let { return it }
         val f = customFontFile(context)
         if (!f.exists() || f.length() < 1024L) return null
-        val tf = runCatching { Typeface.createFromFile(f) }.getOrNull()
-        if (tf != null) cache["custom"] = tf
+        val base = runCatching { Typeface.createFromFile(f) }.getOrNull() ?: return null
+        val tf = if (bold) Typeface.create(base, Typeface.BOLD) else base
+        cache[key] = tf
         return tf
     }
 }

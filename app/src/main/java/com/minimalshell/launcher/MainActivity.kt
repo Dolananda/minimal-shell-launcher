@@ -817,8 +817,7 @@ class MainActivity : Activity() {
         val dateStr = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now)
         val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        val unlocks = storage.getUnlocksToday()
-        metaText.text = "$dateStr  ·  $pct%  ·  $unlocks unlocks"
+        metaText.text = "$dateStr  ·  $pct%"
     }
 
     private fun updateHubBadge() {
@@ -963,7 +962,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateCommandPreview(raw: String) {
-        updateSendButtonState(raw.isNotBlank())
+        val parsed = CommandEngine.parse(raw)
+        updateSendButtonState(raw.isNotBlank() && parsed !is CommandAction.IncompleteCommand)
         previewContainer.removeAllViews()
         inlineMatchedApps = emptyList()
 
@@ -971,8 +971,6 @@ class MainActivity : Activity() {
             previewContainer.visibility = View.GONE
             return
         }
-
-        val parsed = CommandEngine.parse(raw)
         if (parsed is CommandAction.Call || parsed is CommandAction.Message) {
             val target = when (parsed) {
                 is CommandAction.Call -> parsed.target
@@ -1008,13 +1006,14 @@ class MainActivity : Activity() {
 
         val hint = CommandEngine.previewHint(raw)
         if (hint != null) {
+            val isIncomplete = parsed is CommandAction.IncompleteCommand
             val tv = TextView(this).apply {
                 text = hint
                 textSize = 14f
                 typeface = activeTheme.primaryTypeface()
-                setTextColor(activeTheme.accent)
+                setTextColor(if (isIncomplete) activeTheme.textSecondary else activeTheme.accent)
                 setPadding(dp(4), dp(4), dp(4), dp(4))
-                setOnClickListener { executeCommandInput() }
+                if (!isIncomplete) setOnClickListener { executeCommandInput() }
             }
             previewContainer.addView(tv)
             previewContainer.visibility = View.VISIBLE
@@ -1082,7 +1081,7 @@ class MainActivity : Activity() {
                 val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
                     putExtra(AlarmClock.EXTRA_LENGTH, action.seconds)
                     if (action.label.isNotEmpty()) putExtra(AlarmClock.EXTRA_MESSAGE, action.label)
-                    putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 }
                 commandInput.setText("")
                 hideKeyboard()
@@ -1101,15 +1100,22 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Focus timer stopped", Toast.LENGTH_SHORT).show()
             }
             is CommandAction.SetAlarm -> {
+                val hh = action.hour.toString().padStart(2, '0')
+                val mm = action.minute.toString().padStart(2, '0')
                 val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                     putExtra(AlarmClock.EXTRA_HOUR, action.hour)
                     putExtra(AlarmClock.EXTRA_MINUTES, action.minute)
                     if (action.label.isNotEmpty()) putExtra(AlarmClock.EXTRA_MESSAGE, action.label)
-                    putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 }
                 commandInput.setText("")
                 hideKeyboard()
-                safeStartActivity(intent, "No clock app found")
+                runCatching {
+                    startActivity(intent)
+                    Toast.makeText(this, "Alarm set for $hh:$mm", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this, "No clock app found", Toast.LENGTH_SHORT).show()
+                }
             }
             is CommandAction.Call -> {
                 commandInput.setText("")
@@ -1158,6 +1164,9 @@ class MainActivity : Activity() {
                 commandInput.setText("")
                 hideKeyboard()
                 openSettings()
+            }
+            is CommandAction.IncompleteCommand -> {
+                // Wait for user to finish typing the command
             }
             is CommandAction.SearchApp -> {
                 val top = inlineMatchedApps.firstOrNull()

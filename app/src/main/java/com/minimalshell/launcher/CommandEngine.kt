@@ -24,15 +24,18 @@ sealed class CommandAction {
     data class MathResult(val expression: String, val result: String) : CommandAction()
     object OpenHub : CommandAction()
     object OpenSettings : CommandAction()
+    data class IncompleteCommand(val hint: String) : CommandAction()
     data class SearchApp(val query: String) : CommandAction()
 }
 
 object CommandEngine {
 
     fun parse(rawInput: String): CommandAction {
-        val input = rawInput.trim()
+        val leadingTrimmed = rawInput.trimStart()
+        val input = leadingTrimmed.trimEnd()
         if (input.isEmpty()) return CommandAction.SearchApp("")
         val lower = input.lowercase(Locale.US)
+        val lowerLeading = leadingTrimmed.lowercase(Locale.US)
 
         when (lower) {
             "/settings", "/config" -> return CommandAction.OpenSettings
@@ -45,53 +48,83 @@ object CommandEngine {
             "focus stop", "focus off", "pomo stop" -> return CommandAction.StopFocus
         }
 
+        // Slash commands: never fall back to app search
+        if (input.startsWith("/")) {
+            return CommandAction.IncompleteCommand("Cmd    →  /hub · /settings · /torch · /wifi · /bt · /dnd")
+        }
+
         // Focus countdown: "focus 15" or "focus 45m"
-        if (lower.startsWith("focus ")) {
-            val rest = lower.substring(6).trim().removeSuffix("m").trim()
+        if (lowerLeading.startsWith("focus ")) {
+            val rest = lowerLeading.substring(6).trim().removeSuffix("m").trim()
             val mins = rest.toIntOrNull()
-            if (mins != null && mins in 1..240) {
-                return CommandAction.StartFocus(mins)
+            return if (mins != null && mins in 1..240) {
+                CommandAction.StartFocus(mins)
+            } else {
+                CommandAction.IncompleteCommand("Focus  →  e.g. focus 25m or focus stop")
             }
         }
 
         // To-Do: "- buy milk" or "todo buy milk"
-        if (input.startsWith("-") && input.length > 1) {
-            return CommandAction.AddTask(input.substring(1).trim())
+        if (input.startsWith("-")) {
+            val rest = input.substring(1).trim()
+            return if (rest.isNotEmpty()) CommandAction.AddTask(rest)
+            else CommandAction.IncompleteCommand("To-Do  →  Type task text...")
         }
-        if (lower.startsWith("todo ") && input.length > 5) {
-            return CommandAction.AddTask(input.substring(5).trim())
+        if (lowerLeading.startsWith("todo ")) {
+            val rest = leadingTrimmed.substring(5).trim()
+            return if (rest.isNotEmpty()) CommandAction.AddTask(rest)
+            else CommandAction.IncompleteCommand("To-Do  →  Type task text...")
         }
 
         // Note: "# idea" or "note idea"
-        if (input.startsWith("#") && input.length > 1) {
-            return CommandAction.AddNote(input.substring(1).trim())
+        if (input.startsWith("#")) {
+            val rest = input.substring(1).trim()
+            return if (rest.isNotEmpty()) CommandAction.AddNote(rest)
+            else CommandAction.IncompleteCommand("Note   →  Type note text...")
         }
-        if (lower.startsWith("note ") && input.length > 5) {
-            return CommandAction.AddNote(input.substring(5).trim())
+        if (lowerLeading.startsWith("note ")) {
+            val rest = leadingTrimmed.substring(5).trim()
+            return if (rest.isNotEmpty()) CommandAction.AddNote(rest)
+            else CommandAction.IncompleteCommand("Note   →  Type note text...")
         }
 
         // Timer: "!5m", "!90s", "timer 10m tea"
-        if (input.startsWith("!") || lower.startsWith("timer ")) {
-            val rest = if (input.startsWith("!")) input.substring(1).trim() else input.substring(6).trim()
-            parseTimer(rest)?.let { return it }
+        if (input.startsWith("!")) {
+            val rest = input.substring(1).trim()
+            return parseTimer(rest)
+                ?: CommandAction.IncompleteCommand("Timer  →  e.g. !10m tea or !90s")
+        }
+        if (lowerLeading.startsWith("timer ")) {
+            val rest = leadingTrimmed.substring(6).trim()
+            return parseTimer(rest)
+                ?: CommandAction.IncompleteCommand("Timer  →  e.g. timer 10m tea")
         }
 
-        // Alarm: "alarm 7:30 wake up"
-        if (lower.startsWith("alarm ")) {
-            parseAlarm(input.substring(6).trim())?.let { return it }
+        // Alarm: "alarm 7:30 wake up" or "alarm 7:30pm gym"
+        if (lowerLeading.startsWith("alarm ")) {
+            val rest = leadingTrimmed.substring(6).trim()
+            return parseAlarm(rest)
+                ?: CommandAction.IncompleteCommand("Alarm  →  e.g. alarm 07:30 or alarm 7:30pm")
         }
 
         // Call: "@mom" or "call mom" or "call 9876543210"
-        if (input.startsWith("@") && input.length > 1) {
-            return CommandAction.Call(input.substring(1).trim())
+        if (input.startsWith("@")) {
+            val rest = input.substring(1).trim()
+            return if (rest.isNotEmpty()) CommandAction.Call(rest)
+            else CommandAction.IncompleteCommand("Call   →  Type contact name or number...")
         }
-        if (lower.startsWith("call ") && input.length > 5) {
-            return CommandAction.Call(input.substring(5).trim())
+        if (lowerLeading.startsWith("call ")) {
+            val rest = leadingTrimmed.substring(5).trim()
+            return if (rest.isNotEmpty()) CommandAction.Call(rest)
+            else CommandAction.IncompleteCommand("Call   →  Type contact name or number...")
         }
 
         // SMS: "msg mom hello" or "msg 9876543210 hello"
-        if (lower.startsWith("msg ") && input.length > 4) {
-            val rest = input.substring(4).trim()
+        if (lowerLeading.startsWith("msg ")) {
+            val rest = leadingTrimmed.substring(4).trim()
+            if (rest.isEmpty()) {
+                return CommandAction.IncompleteCommand("SMS    →  e.g. msg mom on my way")
+            }
             val spaceIdx = rest.indexOf(' ')
             return if (spaceIdx > 0) {
                 CommandAction.Message(rest.substring(0, spaceIdx), rest.substring(spaceIdx + 1).trim())
@@ -101,19 +134,28 @@ object CommandEngine {
         }
 
         // Web search: "? weather" or "web weather"
-        if (input.startsWith("?") && input.length > 1) {
-            return CommandAction.WebSearch(input.substring(1).trim())
+        if (input.startsWith("?")) {
+            val rest = input.substring(1).trim()
+            return if (rest.isNotEmpty()) CommandAction.WebSearch(rest)
+            else CommandAction.IncompleteCommand("Web    →  Type search query...")
         }
-        if (lower.startsWith("web ") && input.length > 4) {
-            return CommandAction.WebSearch(input.substring(4).trim())
+        if (lowerLeading.startsWith("web ")) {
+            val rest = leadingTrimmed.substring(4).trim()
+            return if (rest.isNotEmpty()) CommandAction.WebSearch(rest)
+            else CommandAction.IncompleteCommand("Web    →  Type search query...")
         }
 
         // Inline calculator: "= 245 * 18"
-        if (input.startsWith("=") && input.length > 1) {
+        if (input.startsWith("=")) {
             val expr = input.substring(1).trim()
+            if (expr.isEmpty()) {
+                return CommandAction.IncompleteCommand("Calc   →  e.g. = 245 * 18")
+            }
             val evaluated = evaluateMath(expr)
-            if (evaluated != null) {
-                return CommandAction.MathResult(expr, evaluated)
+            return if (evaluated != null) {
+                CommandAction.MathResult(expr, evaluated)
+            } else {
+                CommandAction.IncompleteCommand("Calc   →  Finish expression...")
             }
         }
 
@@ -121,9 +163,8 @@ object CommandEngine {
     }
 
     fun previewHint(rawInput: String): String? {
-        val input = rawInput.trim()
-        if (input.isEmpty()) return null
-        return when (val action = parse(input)) {
+        if (rawInput.isBlank()) return null
+        return when (val action = parse(rawInput)) {
             is CommandAction.AddTask -> "To-Do  →  Add \"${action.text}\""
             is CommandAction.AddNote -> "Note   →  Save \"${action.text}\""
             is CommandAction.SetTimer -> {
@@ -149,6 +190,7 @@ object CommandEngine {
             is CommandAction.MathResult -> "= ${action.result}   (tap → to copy)"
             is CommandAction.OpenHub -> "Hub    →  Open Notification Hub"
             is CommandAction.OpenSettings -> "System →  Open Settings"
+            is CommandAction.IncompleteCommand -> action.hint
             is CommandAction.SearchApp -> null
         }
     }
@@ -169,12 +211,29 @@ object CommandEngine {
     }
 
     private fun parseAlarm(rest: String): CommandAction.SetAlarm? {
-        val regex = Regex("^(\\d{1,2}):(\\d{2})\\s*(.*)$")
+        val regex = Regex("^(\\d{1,2}):(\\d{2})\\s*(?:(am|pm)\\b)?\\s*(.*)$", RegexOption.IGNORE_CASE)
         val match = regex.find(rest) ?: return null
-        val h = match.groupValues[1].toIntOrNull() ?: return null
-        val m = match.groupValues[2].toIntOrNull() ?: return null
-        if (h !in 0..23 || m !in 0..59) return null
-        return CommandAction.SetAlarm(h, m, match.groupValues[3].trim())
+        val rawHour = match.groupValues[1].toIntOrNull() ?: return null
+        val minute = match.groupValues[2].toIntOrNull() ?: return null
+        val ampm = match.groupValues[3].lowercase(Locale.US)
+        val label = match.groupValues[4].trim()
+        if (minute !in 0..59) return null
+
+        val hour = when (ampm) {
+            "am" -> {
+                if (rawHour !in 1..12) return null
+                if (rawHour == 12) 0 else rawHour
+            }
+            "pm" -> {
+                if (rawHour !in 1..12) return null
+                if (rawHour == 12) 12 else rawHour + 12
+            }
+            else -> {
+                if (rawHour !in 0..23) return null
+                rawHour
+            }
+        }
+        return CommandAction.SetAlarm(hour, minute, label)
     }
 
     private fun evaluateMath(expr: String): String? {

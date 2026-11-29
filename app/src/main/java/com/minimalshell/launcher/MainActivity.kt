@@ -131,7 +131,6 @@ class MainActivity : Activity() {
     private lateinit var metaText: TextView
     private lateinit var focusPill: TextView
     private lateinit var hubBadgeBtn: TextView
-    private lateinit var insightsHeaderBtn: TextView
     private lateinit var settingsIconBtn: TextView
     private lateinit var glanceContainer: LinearLayout
     private lateinit var essentialsContainer: LinearLayout
@@ -181,7 +180,6 @@ class MainActivity : Activity() {
         iconCache = AppIconCache(this)
         activeTheme = Themes.byId(storage.themeId)
 
-        // Hydrate cached apps immediately so Home renders on frame 1 after cold start
         allApps = storage.getCachedApps()
 
         initTorch()
@@ -469,7 +467,6 @@ class MainActivity : Activity() {
         buildHubLayer()
         insightsView = InsightsView(
             context = this,
-            iconCache = iconCache,
             onClose = { showHome() },
             onSelectRange = { range -> loadInsights(range) },
             onRequestUsageAccess = {
@@ -501,7 +498,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(22), dp(20), dp(14))
         }
 
-        // Top Bar: Clock + Hub Badge + Insights Button + Settings button
+        // Top Bar: Clock + Hub Badge + Settings button
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -522,7 +519,7 @@ class MainActivity : Activity() {
         metaText = TextView(this).apply {
             textSize = 13f
             setPadding(dp(2), dp(2), 0, dp(6))
-            setOnClickListener { openInsights() }
+            setOnClickListener { openSettings() }
         }
 
         focusPill = TextView(this).apply {
@@ -556,15 +553,6 @@ class MainActivity : Activity() {
             setOnClickListener { openHub() }
         }
 
-        insightsHeaderBtn = TextView(this).apply {
-            text = "▮▯▮"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            contentDescription = "Insights"
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            setOnClickListener { openInsights() }
-        }
-
         settingsIconBtn = TextView(this).apply {
             text = "⋯"
             textSize = 22f
@@ -576,16 +564,13 @@ class MainActivity : Activity() {
         rightActions.addView(hubBadgeBtn, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { rightMargin = dp(6) })
-        rightActions.addView(insightsHeaderBtn, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { rightMargin = dp(4) })
         rightActions.addView(settingsIconBtn)
 
         headerRow.addView(clockCol)
         headerRow.addView(rightActions)
         homeLayer.addView(headerRow)
 
-        // Middle Scrollable Area (Day at a Glance + Pinned Essentials Icon Grid)
+        // Middle Scrollable Area (Day at a Glance + Pinned Essentials Custom Icon Grid)
         homeScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -716,8 +701,8 @@ class MainActivity : Activity() {
         drawerLayer.addView(topRow)
 
         drawerSearchInput = EditText(this).apply {
-            hint = "Filter apps... (pull down at top to focus)"
-            textSize = 14f
+            hint = "Search apps..."
+            textSize = 15f
             isSingleLine = true
             setPadding(dp(14), dp(10), dp(14), dp(10))
             addTextChangedListener(object : TextWatcher {
@@ -921,10 +906,6 @@ class MainActivity : Activity() {
         hubBadgeBtn.setTextColor(activeTheme.textPrimary)
         hubBadgeBtn.background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(radius, 12), 1)
 
-        insightsHeaderBtn.typeface = activeTheme.monoTypeface()
-        insightsHeaderBtn.setTextColor(activeTheme.accent)
-        insightsHeaderBtn.background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(radius, 12), 1)
-
         settingsIconBtn.setTextColor(activeTheme.textSecondary)
 
         previewContainer.background = roundedDrawable(
@@ -981,7 +962,6 @@ class MainActivity : Activity() {
         val torchLabel = if (torchOn) "● Torch" else "Torch"
         val chips = listOf(
             "All Apps" to { openDrawer() },
-            "Insights" to { openInsights() },
             "Hub" to { openHub() },
             "- To-Do" to { prefillCommand("- ") },
             "# Note" to { prefillCommand("# ") },
@@ -1142,7 +1122,7 @@ class MainActivity : Activity() {
         glanceContainer.addView(card, lp)
     }
 
-    // Home Screen Essentials: Minimalist Icon Grid
+    // Home Screen Essentials: Bespoke Custom Icon Grid
     private fun renderEssentials() {
         essentialsContainer.removeAllViews()
         val pinnedPkgs = storage.getPinnedPackages()
@@ -1165,6 +1145,7 @@ class MainActivity : Activity() {
         val iconSizeDp = if (cols == 3) 58 else 50
         val style = storage.iconStyle
         val uiFont = currentUiFont()
+        val customIcons = storage.getCustomIcons()
 
         val rows = pinnedApps.chunked(cols)
         rows.forEach { rowApps ->
@@ -1192,7 +1173,16 @@ class MainActivity : Activity() {
                 }
                 val iconLp = LinearLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp))
                 cell.addView(iconView, iconLp)
-                iconCache.bindIcon(iconView, app.packageName, app.activityName, iconSizeDp, activeTheme, style)
+                iconCache.bindAppIcon(
+                    imageView = iconView,
+                    packageName = app.packageName,
+                    originalLabel = app.originalLabel,
+                    displayLabel = app.label,
+                    customIconId = customIcons[app.packageName],
+                    sizeDp = iconSizeDp,
+                    theme = activeTheme,
+                    iconStyle = style
+                )
 
                 val labelView = TextView(this).apply {
                     text = app.label
@@ -1211,7 +1201,6 @@ class MainActivity : Activity() {
                 rowLayout.addView(cell)
             }
 
-            // Pad incomplete final row so grid columns stay strictly aligned
             repeat(cols - rowApps.size) {
                 rowLayout.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
             }
@@ -1323,6 +1312,7 @@ class MainActivity : Activity() {
             previewContainer.addView(tv)
         } else {
             val style = storage.iconStyle
+            val customIcons = storage.getCustomIcons()
             inlineMatchedApps.forEachIndexed { idx, app ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1335,8 +1325,17 @@ class MainActivity : Activity() {
                     }
                 }
                 val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-                row.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)).apply { rightMargin = dp(10) })
-                iconCache.bindIcon(iv, app.packageName, app.activityName, 24, activeTheme, style)
+                row.addView(iv, LinearLayout.LayoutParams(dp(26), dp(26)).apply { rightMargin = dp(10) })
+                iconCache.bindAppIcon(
+                    imageView = iv,
+                    packageName = app.packageName,
+                    originalLabel = app.originalLabel,
+                    displayLabel = app.label,
+                    customIconId = customIcons[app.packageName],
+                    sizeDp = 26,
+                    theme = activeTheme,
+                    iconStyle = style
+                )
 
                 val tv = TextView(this).apply {
                     text = app.label
@@ -1705,6 +1704,7 @@ class MainActivity : Activity() {
         val pinned = storage.getPinnedPackages().toSet()
         val style = storage.iconStyle
         val uiFont = currentUiFont()
+        val customIcons = storage.getCustomIcons()
 
         drawerAdapter = object : ArrayAdapter<AppEntry>(this, 0, drawerFilteredApps) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
@@ -1746,7 +1746,16 @@ class MainActivity : Activity() {
                 holder.label.text = item.label
                 holder.pinDot.setTextColor(activeTheme.accent)
                 holder.pinDot.visibility = if (item.packageName in pinned) View.VISIBLE else View.GONE
-                iconCache.bindIcon(holder.icon, item.packageName, item.activityName, 34, activeTheme, style)
+                iconCache.bindAppIcon(
+                    imageView = holder.icon,
+                    packageName = item.packageName,
+                    originalLabel = item.originalLabel,
+                    displayLabel = item.label,
+                    customIconId = customIcons[item.packageName],
+                    sizeDp = 34,
+                    theme = activeTheme,
+                    iconStyle = style
+                )
                 return row
             }
         }
@@ -1945,13 +1954,13 @@ class MainActivity : Activity() {
 
     private fun loadInsights(range: InsightsRange) {
         activeInsightsRange = range
-        insightsView.renderLoading(activeTheme, storage.fontOverride, storage.iconStyle, range)
+        insightsView.renderLoading(activeTheme, storage.fontOverride, range)
         val appsSnapshot = allApps
         bgExecutor.execute {
             val data = InsightsEngine.compute(this, storage, appsSnapshot, range)
             mainHandler.post {
                 if (insightsView.visibility == View.VISIBLE && activeInsightsRange == range) {
-                    insightsView.render(data, activeTheme, storage.fontOverride, storage.iconStyle)
+                    insightsView.render(data, activeTheme, storage.fontOverride)
                 }
             }
         }
@@ -2019,6 +2028,7 @@ class MainActivity : Activity() {
             })
         }
 
+        actions.add("Change Icon" to { showIconPickerDialog(app) })
         actions.add("Rename App" to { showRenameDialog(app) })
         actions.add("Hide App" to {
             val hidden = storage.getHiddenPackages()
@@ -2044,6 +2054,74 @@ class MainActivity : Activity() {
                 actions.getOrNull(which)?.second?.invoke()
             }
             .show()
+    }
+
+    private fun showIconPickerDialog(app: AppEntry) {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(activeTheme.bg)
+        }
+        val gridCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        scroll.addView(gridCol)
+
+        var dialog: AlertDialog? = null
+        val style = storage.iconStyle
+        val cols = 5
+
+        CustomIconPack.ALL_DEFS.chunked(cols).forEach { chunk ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(6))
+            }
+            chunk.forEach { def ->
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(2), dp(4), dp(2), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        storage.setCustomIcon(app.packageName, def.id)
+                        renderEssentials()
+                        refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                        dialog?.dismiss()
+                    }
+                }
+                val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                cell.addView(iv, LinearLayout.LayoutParams(dp(42), dp(42)))
+                iconCache.bindIconById(iv, def.id, def.label, 42, activeTheme, style)
+
+                cell.addView(TextView(this).apply {
+                    text = def.label
+                    textSize = 9.5f
+                    typeface = activeTheme.monoTypeface()
+                    setTextColor(activeTheme.textSecondary)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(3), 0, 0)
+                })
+                row.addView(cell)
+            }
+            repeat(cols - chunk.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            gridCol.addView(row)
+        }
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Icon for ${app.label}")
+            .setView(scroll)
+            .setNeutralButton("Reset Auto") { _, _ ->
+                storage.setCustomIcon(app.packageName, null)
+                renderEssentials()
+                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.show()
     }
 
     private fun showRenameDialog(app: AppEntry) {
@@ -2151,7 +2229,7 @@ class MainActivity : Activity() {
         })
         settingsContent.addView(topRow)
 
-        // Insights Button (replaces plain text summary)
+        // Clean text-only Insights button (no icon)
         val insightsBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2160,8 +2238,8 @@ class MainActivity : Activity() {
             setOnClickListener { openInsights() }
         }
         insightsBtn.addView(TextView(this).apply {
-            text = "▮▯▮  Open Insights  (Screen Time & Pickups)"
-            textSize = 14f
+            text = "Insights"
+            textSize = 15f
             typeface = Typeface.create("monospace", Typeface.BOLD)
             setTextColor(activeTheme.accentText)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -2175,7 +2253,7 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(4) })
 
-        // Theme Picker with Swatches + Live Typeface Previews
+        // Theme Picker with Live Custom Icon Preview per Theme
         addSectionTitle("THEMES")
         Themes.ALL.forEach { t ->
             val selected = t.id == activeTheme.id
@@ -2198,21 +2276,10 @@ class MainActivity : Activity() {
                 }
             }
 
-            // Mini color swatch box showing the theme's own palette
-            val swatch = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                background = roundedDrawable(t.bg, t.border, minOf(t.cornerRadiusDp, 8), 1)
-                setPadding(dp(5), dp(5), dp(5), dp(5))
-            }
-            swatch.addView(View(this).apply {
-                background = roundedDrawable(t.accent, Color.TRANSPARENT, 6, 0)
-            }, LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(4) })
-            swatch.addView(View(this).apply {
-                background = roundedDrawable(t.textPrimary, Color.TRANSPARENT, 6, 0)
-            }, LinearLayout.LayoutParams(dp(12), dp(12)))
-
-            card.addView(swatch, LinearLayout.LayoutParams(dp(42), dp(28)).apply { rightMargin = dp(12) })
+            // Live preview of this theme's bespoke icon style
+            val previewIcon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            card.addView(previewIcon, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(12) })
+            iconCache.bindIconById(previewIcon, "phone", "Phone", 36, t, IconStyles.THEME)
 
             val textCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -2253,8 +2320,8 @@ class MainActivity : Activity() {
             renderSettingsScreen()
         })
 
-        // App Icon Style
-        addSectionTitle("APP ICON STYLE")
+        // Custom Icon Style
+        addSectionTitle("CUSTOM ICON STYLE")
         settingsContent.addView(makeChipSelectorRow(IconStyles.ALL, storage.iconStyle) { id ->
             storage.iconStyle = id
             iconCache.invalidate()

@@ -23,7 +23,14 @@ class Storage(context: Context) {
         set(value) = prefs.edit().putString("font_override", value).apply()
 
     var iconStyle: String
-        get() = prefs.getString("icon_style", IconStyles.DUOTONE) ?: IconStyles.DUOTONE
+        get() {
+            val raw = prefs.getString("icon_style", IconStyles.THEME) ?: IconStyles.THEME
+            return if (raw in setOf(IconStyles.THEME, IconStyles.PIXEL, IconStyles.DOT_MATRIX, IconStyles.LINE)) {
+                raw
+            } else {
+                IconStyles.THEME
+            }
+        }
         set(value) = prefs.edit().putString("icon_style", value).apply()
 
     var clock24h: Boolean
@@ -128,6 +135,32 @@ class Storage(context: Context) {
         prefs.edit().putString("custom_labels", obj.toString()).apply()
     }
 
+    fun getCustomIcons(): MutableMap<String, String> {
+        val raw = prefs.getString("custom_icons", "{}") ?: "{}"
+        val out = mutableMapOf<String, String>()
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                out[k] = obj.getString(k)
+            }
+        }
+        return out
+    }
+
+    fun setCustomIcon(packageName: String, iconId: String?) {
+        val map = getCustomIcons()
+        if (iconId.isNullOrBlank()) {
+            map.remove(packageName)
+        } else {
+            map[packageName] = iconId
+        }
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString("custom_icons", obj.toString()).apply()
+    }
+
     fun getTasks(): MutableList<TaskItem> {
         val raw = prefs.getString("tasks_json", "[]") ?: "[]"
         val out = mutableListOf<TaskItem>()
@@ -208,7 +241,6 @@ class Storage(context: Context) {
         saveNotes(getNotes().filterNot { it.id == id })
     }
 
-    // Cold-start app cache so Home renders immediately if MIUI evicts the process
     fun getCachedApps(): List<AppEntry> {
         val raw = prefs.getString("cached_apps_json", "[]") ?: "[]"
         val out = mutableListOf<AppEntry>()
@@ -242,7 +274,6 @@ class Storage(context: Context) {
         prefs.edit().putString("cached_apps_json", arr.toString()).apply()
     }
 
-    // Hourly unlock & impulse stats for Insights charts
     fun dateKey(timeMillis: Long = System.currentTimeMillis()): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(timeMillis))
 
@@ -292,10 +323,9 @@ class Storage(context: Context) {
         prefs.edit().putString(key, arr.joinToString(",")).apply()
     }
 
-    // Full JSON backup & restore
     fun exportBackupJson(): String {
         val root = JSONObject().apply {
-            put("version", 1)
+            put("version", 2)
             put("theme_id", themeId)
             put("font_override", fontOverride)
             put("icon_style", iconStyle)
@@ -308,6 +338,7 @@ class Storage(context: Context) {
             put("hidden_packages", JSONArray(prefs.getString("hidden_packages", "[]") ?: "[]"))
             put("muted_hub_packages", JSONArray(prefs.getString("muted_hub_packages", "[]") ?: "[]"))
             put("custom_labels", JSONObject(prefs.getString("custom_labels", "{}") ?: "{}"))
+            put("custom_icons", JSONObject(prefs.getString("custom_icons", "{}") ?: "{}"))
             put("tasks_json", JSONArray(prefs.getString("tasks_json", "[]") ?: "[]"))
             put("notes_json", JSONArray(prefs.getString("notes_json", "[]") ?: "[]"))
         }
@@ -329,6 +360,7 @@ class Storage(context: Context) {
         if (obj.has("hidden_packages")) editor.putString("hidden_packages", obj.getJSONArray("hidden_packages").toString())
         if (obj.has("muted_hub_packages")) editor.putString("muted_hub_packages", obj.getJSONArray("muted_hub_packages").toString())
         if (obj.has("custom_labels")) editor.putString("custom_labels", obj.getJSONObject("custom_labels").toString())
+        if (obj.has("custom_icons")) editor.putString("custom_icons", obj.getJSONObject("custom_icons").toString())
         if (obj.has("tasks_json")) editor.putString("tasks_json", obj.getJSONArray("tasks_json").toString())
         if (obj.has("notes_json")) editor.putString("notes_json", obj.getJSONArray("notes_json").toString())
         editor.putBoolean("seeded_defaults", true)

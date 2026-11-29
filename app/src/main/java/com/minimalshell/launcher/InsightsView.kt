@@ -10,7 +10,6 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -18,7 +17,6 @@ import kotlin.math.abs
 
 class InsightsView(
     context: Context,
-    private val iconCache: AppIconCache,
     private val onClose: () -> Unit,
     private val onSelectRange: (InsightsRange) -> Unit,
     private val onRequestUsageAccess: () -> Unit
@@ -28,7 +26,6 @@ class InsightsView(
     private var currentRange = InsightsRange.TODAY
     private var currentTheme = Themes.PHOSPHOR_CRT
     private var currentFont = FontOverrides.THEME
-    private var currentIconStyle = IconStyles.DUOTONE
 
     init {
         visibility = View.GONE
@@ -38,10 +35,9 @@ class InsightsView(
         addView(rootCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
-    fun renderLoading(theme: LauncherTheme, fontOverride: String, iconStyle: String, range: InsightsRange) {
+    fun renderLoading(theme: LauncherTheme, fontOverride: String, range: InsightsRange) {
         currentTheme = theme
         currentFont = fontOverride
-        currentIconStyle = iconStyle
         currentRange = range
         background = context.themeBackdropDrawable(theme)
         rootCol.removeAllViews()
@@ -58,12 +54,10 @@ class InsightsView(
     fun render(
         snapshot: InsightsSnapshot,
         theme: LauncherTheme,
-        fontOverride: String,
-        iconStyle: String
+        fontOverride: String
     ) {
         currentTheme = theme
         currentFont = fontOverride
-        currentIconStyle = iconStyle
         currentRange = snapshot.range
         background = context.themeBackdropDrawable(theme)
         rootCol.removeAllViews()
@@ -95,13 +89,11 @@ class InsightsView(
         addSubLabel("WHERE IT WENT")
         val splitMax = maxOf(snapshot.essentialsMs, snapshot.nonEssentialMs, 1L)
         addHorizontalStatRow(
-            iconPkg = null,
             label = "Essentials",
             fraction = snapshot.essentialsMs.toFloat() / splitMax.toFloat(),
             valueText = InsightsEngine.formatDuration(snapshot.essentialsMs)
         )
         addHorizontalStatRow(
-            iconPkg = null,
             label = "Non-essential",
             fraction = snapshot.nonEssentialMs.toFloat() / splitMax.toFloat(),
             valueText = InsightsEngine.formatDuration(snapshot.nonEssentialMs)
@@ -122,7 +114,6 @@ class InsightsView(
             val topMax = snapshot.topApps.first().durationMs.coerceAtLeast(1L)
             snapshot.topApps.forEach { app ->
                 addHorizontalStatRow(
-                    iconPkg = app.packageName,
                     label = app.label,
                     fraction = app.durationMs.toFloat() / topMax.toFloat(),
                     valueText = InsightsEngine.formatDuration(app.durationMs)
@@ -147,7 +138,7 @@ class InsightsView(
             )
         }
 
-        // PAUSED IMPULSES footer pill
+        // DIGITAL DETOX footer
         addPillTag("DIGITAL DETOX", topMarginDp = 24)
         addBigMetricRow("IMPULSES PAUSED", snapshot.pausedImpulses.toString())
     }
@@ -163,7 +154,6 @@ class InsightsView(
         }
         rootCol.addView(header)
 
-        // Segmented TODAY | WEEK | MONTH | YEAR bar matching reference screenshot
         val tabBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             background = context.roundedDrawable(
@@ -310,7 +300,6 @@ class InsightsView(
     }
 
     private fun addHorizontalStatRow(
-        iconPkg: String?,
         label: String,
         fraction: Float,
         valueText: String
@@ -321,15 +310,6 @@ class InsightsView(
             setPadding(0, context.dp(5), 0, context.dp(5))
         }
 
-        if (iconPkg != null) {
-            val iv = ImageView(context)
-            val iconLp = LinearLayout.LayoutParams(context.dp(20), context.dp(20)).apply {
-                rightMargin = context.dp(8)
-            }
-            row.addView(iv, iconLp)
-            iconCache.bindIcon(iv, iconPkg, null, 20, currentTheme, currentIconStyle)
-        }
-
         val nameView = TextView(context).apply {
             text = label
             textSize = 13f
@@ -338,7 +318,7 @@ class InsightsView(
             typeface = currentTheme.monoTypeface()
             setTextColor(currentTheme.textPrimary)
             layoutParams = LinearLayout.LayoutParams(
-                context.dp(if (iconPkg != null) 94 else 122),
+                context.dp(122),
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { rightMargin = context.dp(8) }
         }

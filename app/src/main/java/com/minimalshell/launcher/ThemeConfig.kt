@@ -21,6 +21,12 @@ enum class BackdropStyle {
     SWISS_BORDER
 }
 
+enum class IconRenderMode {
+    PIXEL,
+    DOT_MATRIX,
+    LINE
+}
+
 data class LauncherTheme(
     val id: String,
     val label: String,
@@ -33,8 +39,10 @@ data class LauncherTheme(
     val textSecondary: Int,
     val accent: Int,
     val accentText: Int,
-    val iconDark: Int,
-    val iconLight: Int,
+    val iconFg: Int,
+    val iconTile: Int,
+    val iconBorder: Int,
+    val iconRenderMode: IconRenderMode,
     val isLight: Boolean,
     val cornerRadiusDp: Int,
     val tileRadiusDp: Int,
@@ -51,7 +59,7 @@ object Themes {
     val PHOSPHOR_CRT = LauncherTheme(
         id = "phosphor_crt",
         label = "Phosphor CRT",
-        subtitle = "Terminal mint · monospace",
+        subtitle = "Terminal mint · 16px pixel icons",
         bg = Color.parseColor("#06110B"),
         bgSecondary = Color.parseColor("#0A1C12"),
         surface = Color.parseColor("#0D1F15"),
@@ -60,11 +68,13 @@ object Themes {
         textSecondary = Color.parseColor("#4D9468"),
         accent = Color.parseColor("#72F2A8"),
         accentText = Color.parseColor("#06110B"),
-        iconDark = Color.parseColor("#112E1E"),
-        iconLight = Color.parseColor("#8CF7B5"),
+        iconFg = Color.parseColor("#8CF7B5"),
+        iconTile = Color.parseColor("#0B1C12"),
+        iconBorder = Color.parseColor("#2A6844"),
+        iconRenderMode = IconRenderMode.PIXEL,
         isLight = false,
         cornerRadiusDp = 4,
-        tileRadiusDp = 6,
+        tileRadiusDp = 4,
         clockFontFamily = "monospace",
         clockFontStyle = Typeface.BOLD,
         uiFontFamily = "monospace",
@@ -76,7 +86,7 @@ object Themes {
     val NOTHING_DOT = LauncherTheme(
         id = "nothing_dot",
         label = "Nothing Dot",
-        subtitle = "Pitch black · crimson · dot grid",
+        subtitle = "Pitch black · crimson · dot-matrix icons",
         bg = Color.parseColor("#080808"),
         bgSecondary = Color.parseColor("#111111"),
         surface = Color.parseColor("#141414"),
@@ -85,8 +95,10 @@ object Themes {
         textSecondary = Color.parseColor("#8A8A8A"),
         accent = Color.parseColor("#E83B28"),
         accentText = Color.parseColor("#FFFFFF"),
-        iconDark = Color.parseColor("#1C1C1C"),
-        iconLight = Color.parseColor("#F2F2F2"),
+        iconFg = Color.parseColor("#F2F2F2"),
+        iconTile = Color.parseColor("#141414"),
+        iconBorder = Color.parseColor("#2E2E2E"),
+        iconRenderMode = IconRenderMode.DOT_MATRIX,
         isLight = false,
         cornerRadiusDp = 16,
         tileRadiusDp = 14,
@@ -101,7 +113,7 @@ object Themes {
     val EDITORIAL_INK = LauncherTheme(
         id = "editorial_ink",
         label = "Editorial Ink",
-        subtitle = "Warm parchment · classic serif",
+        subtitle = "Warm parchment · serif · fine line icons",
         bg = Color.parseColor("#F4EFE6"),
         bgSecondary = Color.parseColor("#EAE1D3"),
         surface = Color.parseColor("#ECE5D8"),
@@ -110,8 +122,10 @@ object Themes {
         textSecondary = Color.parseColor("#6B6052"),
         accent = Color.parseColor("#C84B31"),
         accentText = Color.parseColor("#FAF6F0"),
-        iconDark = Color.parseColor("#2B211A"),
-        iconLight = Color.parseColor("#F4EFE6"),
+        iconFg = Color.parseColor("#1C1814"),
+        iconTile = Color.parseColor("#ECE5D8"),
+        iconBorder = Color.parseColor("#BFB39B"),
+        iconRenderMode = IconRenderMode.LINE,
         isLight = true,
         cornerRadiusDp = 8,
         tileRadiusDp = 10,
@@ -126,7 +140,7 @@ object Themes {
     val NORDIC_FROST = LauncherTheme(
         id = "nordic_frost",
         label = "Nordic Frost",
-        subtitle = "Arctic slate · glacial cyan",
+        subtitle = "Arctic slate · cyan · clean line icons",
         bg = Color.parseColor("#101720"),
         bgSecondary = Color.parseColor("#182433"),
         surface = Color.parseColor("#192330"),
@@ -135,8 +149,10 @@ object Themes {
         textSecondary = Color.parseColor("#839AB5"),
         accent = Color.parseColor("#7DD3FC"),
         accentText = Color.parseColor("#0B1622"),
-        iconDark = Color.parseColor("#1E3147"),
-        iconLight = Color.parseColor("#CBE9FC"),
+        iconFg = Color.parseColor("#D8EEFF"),
+        iconTile = Color.parseColor("#172330"),
+        iconBorder = Color.parseColor("#2E435B"),
+        iconRenderMode = IconRenderMode.LINE,
         isLight = false,
         cornerRadiusDp = 16,
         tileRadiusDp = 14,
@@ -151,23 +167,25 @@ object Themes {
     val KYOTO_MATCHA = LauncherTheme(
         id = "kyoto_matcha",
         label = "Kyoto Matcha",
-        subtitle = "Washi stone · forest sage",
-        bg = Color.parseColor("#ECEAE0"),
-        bgSecondary = Color.parseColor("#DFDDD0"),
-        surface = Color.parseColor("#E2E0D4"),
-        border = Color.parseColor("#B9BEAC"),
-        textPrimary = Color.parseColor("#233729"),
-        textSecondary = Color.parseColor("#5B6E5F"),
-        accent = Color.parseColor("#3E6E4C"),
-        accentText = Color.parseColor("#F4F5EE"),
-        iconDark = Color.parseColor("#26422F"),
-        iconLight = Color.parseColor("#ECEAE0"),
+        subtitle = "Washi sage · 90s LCD pixel icons",
+        bg = Color.parseColor("#DCE2CE"),
+        bgSecondary = Color.parseColor("#CED6BD"),
+        surface = Color.parseColor("#D2DAC1"),
+        border = Color.parseColor("#8E9C7B"),
+        textPrimary = Color.parseColor("#1E2E20"),
+        textSecondary = Color.parseColor("#4B5E4D"),
+        accent = Color.parseColor("#2E5739"),
+        accentText = Color.parseColor("#EDF1E4"),
+        iconFg = Color.parseColor("#1E2E20"),
+        iconTile = Color.parseColor("#CED6BD"),
+        iconBorder = Color.parseColor("#7D8D6A"),
+        iconRenderMode = IconRenderMode.PIXEL,
         isLight = true,
-        cornerRadiusDp = 18,
-        tileRadiusDp = 16,
+        cornerRadiusDp = 6,
+        tileRadiusDp = 4,
         clockFontFamily = "serif",
         clockFontStyle = Typeface.ITALIC,
-        uiFontFamily = "sans-serif-light",
+        uiFontFamily = "monospace",
         uiFontStyle = Typeface.NORMAL,
         clockLetterSpacing = 0.0f,
         backdropStyle = BackdropStyle.SOFT_GRADIENT
@@ -176,20 +194,22 @@ object Themes {
     val CYBER_AMBER = LauncherTheme(
         id = "cyber_amber",
         label = "Cyber Amber",
-        subtitle = "Retro mainframe · glowing gold",
+        subtitle = "Retro mainframe · amber pixel icons",
         bg = Color.parseColor("#0F0B04"),
         bgSecondary = Color.parseColor("#1A1206"),
         surface = Color.parseColor("#1A1307"),
-        border = Color.parseColor("#4F370D"),
+        border = Color.parseColor("#543A0E"),
         textPrimary = Color.parseColor("#FFB423"),
         textSecondary = Color.parseColor("#A87312"),
         accent = Color.parseColor("#FFB423"),
         accentText = Color.parseColor("#0F0B04"),
-        iconDark = Color.parseColor("#332206"),
-        iconLight = Color.parseColor("#FFC34D"),
+        iconFg = Color.parseColor("#FFB423"),
+        iconTile = Color.parseColor("#171005"),
+        iconBorder = Color.parseColor("#63440F"),
+        iconRenderMode = IconRenderMode.PIXEL,
         isLight = false,
         cornerRadiusDp = 2,
-        tileRadiusDp = 4,
+        tileRadiusDp = 2,
         clockFontFamily = "monospace",
         clockFontStyle = Typeface.BOLD,
         uiFontFamily = "monospace",
@@ -201,7 +221,7 @@ object Themes {
     val BAUHAUS_SWISS = LauncherTheme(
         id = "bauhaus_swiss",
         label = "Bauhaus Swiss",
-        subtitle = "Gallery white · cobalt · brutalist",
+        subtitle = "Gallery white · cobalt · brutalist line",
         bg = Color.parseColor("#F8F8F6"),
         bgSecondary = Color.parseColor("#EFEFEB"),
         surface = Color.parseColor("#FFFFFF"),
@@ -210,8 +230,10 @@ object Themes {
         textSecondary = Color.parseColor("#575757"),
         accent = Color.parseColor("#1D4ED8"),
         accentText = Color.parseColor("#FFFFFF"),
-        iconDark = Color.parseColor("#141414"),
-        iconLight = Color.parseColor("#F5F5F2"),
+        iconFg = Color.parseColor("#111111"),
+        iconTile = Color.parseColor("#FFFFFF"),
+        iconBorder = Color.parseColor("#181818"),
+        iconRenderMode = IconRenderMode.LINE,
         isLight = true,
         cornerRadiusDp = 0,
         tileRadiusDp = 0,
@@ -226,7 +248,7 @@ object Themes {
     val MIDNIGHT_ROSE = LauncherTheme(
         id = "midnight_rose",
         label = "Midnight Rose",
-        subtitle = "Deep obsidian plum · rose gold",
+        subtitle = "Obsidian plum · rose gold · fine line",
         bg = Color.parseColor("#120D14"),
         bgSecondary = Color.parseColor("#1D1421"),
         surface = Color.parseColor("#1E1622"),
@@ -235,11 +257,13 @@ object Themes {
         textSecondary = Color.parseColor("#A58999"),
         accent = Color.parseColor("#E8929E"),
         accentText = Color.parseColor("#180E14"),
-        iconDark = Color.parseColor("#331E2E"),
-        iconLight = Color.parseColor("#F5CDD4"),
+        iconFg = Color.parseColor("#F5DCE1"),
+        iconTile = Color.parseColor("#1D1421"),
+        iconBorder = Color.parseColor("#47324D"),
+        iconRenderMode = IconRenderMode.LINE,
         isLight = false,
         cornerRadiusDp = 20,
-        tileRadiusDp = 18,
+        tileRadiusDp = 16,
         clockFontFamily = "sans-serif-light",
         clockFontStyle = Typeface.ITALIC,
         uiFontFamily = "sans-serif-light",
@@ -259,7 +283,6 @@ object Themes {
         MIDNIGHT_ROSE
     )
 
-    // Backwards compatibility for v1.0-v1.2 saved theme IDs
     fun byId(id: String?): LauncherTheme = when (id) {
         "minimal_dark" -> NOTHING_DOT
         "paper_light" -> EDITORIAL_INK
@@ -286,15 +309,24 @@ object FontOverrides {
 }
 
 object IconStyles {
-    const val DUOTONE = "duotone"
-    const val MUTED = "muted"
-    const val ORIGINAL = "original"
+    const val THEME = "theme"
+    const val PIXEL = "pixel"
+    const val DOT_MATRIX = "dot"
+    const val LINE = "line"
 
     val ALL = listOf(
-        DUOTONE to "Theme Duotone",
-        MUTED to "Muted Minimal",
-        ORIGINAL to "Original Colors"
+        THEME to "Theme Style",
+        PIXEL to "Pixel 16×16",
+        DOT_MATRIX to "Dot Matrix",
+        LINE to "Minimal Line"
     )
+
+    fun resolve(styleId: String, theme: LauncherTheme): IconRenderMode = when (styleId) {
+        PIXEL -> IconRenderMode.PIXEL
+        DOT_MATRIX -> IconRenderMode.DOT_MATRIX
+        LINE -> IconRenderMode.LINE
+        else -> theme.iconRenderMode
+    }
 }
 
 fun LauncherTheme.uiTypeface(override: String = FontOverrides.THEME): Typeface = when (override) {

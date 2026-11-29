@@ -1,27 +1,34 @@
 # MinimalShell
 
-A lightweight, fast, distraction-free Android launcher built with pure Kotlin and zero third-party dependencies. MinimalShell pairs a clean minimalist icon grid and universal command bar with thoughtful digital-detox tools and visual screen-time insights.
+A lightweight, fast, distraction-free Android launcher built with pure Kotlin and zero third-party dependencies. MinimalShell pairs a bespoke custom icon grid and universal command bar with thoughtful digital-detox tools and visual screen-time insights.
 
 ## Features
 
 ### Minimal Home Screen
-- **Clean Header:** Displays the current time (12h/24h, tap for alarms), date, battery percentage, notification alert badge, and a 1-tap **Insights** button.
+- **Clean Header:** Displays the current time (12h/24h, tap for alarms), date, battery percentage, and notification alert badge.
 - **Day at a Glance:** View and check off To-Do items (tap to toggle, long-press to remove) and read quick Notes right on Home.
-- **Pinned Essentials Icon Grid:** Dedicated, theme-matched minimalist icons arranged in a clean 3- or 4-column grid. Long-press any app to reorder (**Move Earlier / Move Later**), rename, unpin, hide, or open App Info.
-- **Quick Action Chips:** One-tap shortcuts for All Apps, Insights, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
+- **Pinned Essentials Icon Grid:** Custom-designed icons arranged in a clean 3- or 4-column grid. Long-press any app to **Change Icon**, reorder (**Move Earlier / Move Later**), rename, unpin, hide, or open App Info.
+- **Quick Action Chips:** One-tap shortcuts for All Apps, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
+
+### Bespoke Custom Icon Pack
+- **42 Hand-Crafted Icons** rendered natively in **3 distinct minimalist styles** — never overlaid on cluttered original app icons:
+  - **Pixel 16×16** — crisp retro square-pixel art for terminal & LCD themes
+  - **Dot Matrix** — circular dot-grid glyphs for Nothing Dot
+  - **Minimal Line** — precision geometric line-art vectors for editorial, Nordic, Bauhaus, and Rose themes
+- **Per-App Icon Picker:** Auto-maps common apps out of the box (and draws clean monogram tiles for unrecognized apps). Long-press any app and tap **Change Icon** to pick any icon from the 42-icon pack.
 
 ### Visual Insights (`TODAY · WEEK · MONTH · YEAR`)
-- **Phone Time & Hourly/Daily Charts:** Track screen time across Today, Week, Month, and Year with bar charts and comparison deltas against your usual pace.
+Open from Settings (`⋯ → Insights`) or by typing `/insights`:
+- **Phone Time & Charts:** Track screen time across Today, Week, Month, and Year with hourly/daily/monthly bar charts and comparison deltas against your usual pace.
 - **Where It Went:** Visual split between **Essentials** (pinned apps) and **Non-essential** apps.
-- **Top Apps:** Ranked horizontal breakdown with minimalist app icons and durations.
-- **Pickups & Digital Detox:** Unlocks chart with trend comparisons plus a count of **Impulses Paused** by the 4-digit keypad.
+- **Top Apps & Pickups:** Ranked app time breakdown, unlocks bar chart with trend deltas, and **Impulses Paused** count.
 
 ### Command Bar
 Type anywhere from Home to launch apps or execute actions without bouncing between apps. Typing any command prefix automatically suppresses app search to keep results focused.
 
 | Command | Action |
 | :--- | :--- |
-| `<app name>` | Search apps with dedicated icons (optional **Auto-Launch** on unique match) |
+| `<app name>` | Search apps (optional **Auto-Launch** on unique match) |
 | `- <task>` / `todo <task>` | Add a To-Do item to Home |
 | `# <note>` / `note <note>` | Save a quick Note on Home |
 | `!<duration> [label]` / `timer ...` | Start a timer (e.g. `!10m tea`, `!90s`) |
@@ -43,15 +50,13 @@ Type anywhere from Home to launch apps or execute actions without bouncing betwe
 
 ### Notification Hub & Gestures
 - **Swipe Right from Home:** Opens the plain-text **Notification Hub** (tap to open, long-press to dismiss or mute noisy apps). **Swipe Left** anywhere in the Hub or Insights to return Home.
-- **Swipe Up from Home:** Opens the A–Z App Drawer with dedicated minimalist icons and a vertical A–Z index strip. **Pull down at the top** of the app list to jump straight into the search bar.
+- **Swipe Up from Home:** Opens the A–Z App Drawer with custom icons and a vertical A–Z index strip. Pulling down at the top of the list focuses the search bar.
 - **Swipe Down from Home:** Expands Android's notification shade and quick settings.
 
-### Themes, Fonts & Icons
-- **8 Curated Themes** with distinct typography, corner geometry, and subtle procedural backdrops: **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**.
-- **Font Style Override:** Mix any theme with *Theme Default*, *Clean Sans*, *Editorial Serif*, *Swiss Condensed*, or *Terminal Mono*.
-- **3 Icon Styles:** *Theme Duotone* (minimalist monochrome matched to your theme), *Muted Minimal*, or *Original Colors*.
+### Themes & Typography
+- **8 Curated Themes** with matched icon styles, typography, corner geometry, and subtle procedural backdrops: **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**.
+- **Independent Overrides:** Mix any theme with your preferred **Font Style** (*Theme Default*, *Clean Sans*, *Editorial Serif*, *Swiss Condensed*, *Terminal Mono*) and **Custom Icon Style** (*Theme Style*, *Pixel 16×16*, *Dot Matrix*, *Minimal Line*).
 
 ### Privacy, Backup & Performance
 - **100% Local & Offline:** No analytics, no ads, no accounts, and no background network activity.
-- **One-Tap Backup & Restore:** Export and import your layout, theme, custom labels, tasks, and notes as a `.json` file from Settings.
-- **Instant Startup:** Zero third-party libraries, cached app metadata for instant cold boot, and a lightweight memory-capped icon cache.
+- **One-Tap Backup & Restore:** Export and import your layout, custom icons, custom labels, theme, tasks, and notes as a `.json` file from Settings.

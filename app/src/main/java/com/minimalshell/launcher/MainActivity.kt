@@ -1,0 +1,1783 @@
+package com.minimalshell.launcher
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.AlarmClock
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.text.format.DateUtils
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsetsController
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
+
+data class AppEntry(
+    val label: String,
+    val originalLabel: String,
+    val packageName: String,
+    val activityName: String
+)
+
+class MainActivity : Activity() {
+
+    companion object {
+        private const val REQ_CONTACTS = 101
+    }
+
+    private lateinit var storage: Storage
+    private var activeTheme: LauncherTheme = Themes.MINIMAL_DARK
+
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var allApps: List<AppEntry> = emptyList()
+    private var drawerFilteredApps: List<AppEntry> = emptyList()
+    private var inlineMatchedApps: List<AppEntry> = emptyList()
+    private var pendingContactCommand: CommandAction? = null
+
+    // Torch state
+    private var cameraManager: CameraManager? = null
+    private var torchCameraId: String? = null
+    private var torchOn: Boolean = false
+    private val torchCallback = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (cameraId == torchCameraId) {
+                torchOn = enabled
+                mainHandler.post { renderQuickChips() }
+            }
+        }
+    }
+
+    // Focus timer ticker
+    private val focusTickRunnable = object : Runnable {
+        override fun run() {
+            updateFocusPill()
+            if (storage.focusEndTimeMillis > System.currentTimeMillis()) {
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
+    // Root layers
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var homeLayer: LinearLayout
+    private lateinit var drawerLayer: LinearLayout
+    private lateinit var hubLayer: LinearLayout
+    private lateinit var settingsLayer: ScrollView
+    private lateinit var keypadOverlay: KeypadOverlay
+
+    // Home UI components
+    private lateinit var clockText: TextView
+    private lateinit var metaText: TextView
+    private lateinit var focusPill: TextView
+    private lateinit var hubBadgeBtn: TextView
+    private lateinit var settingsIconBtn: TextView
+    private lateinit var glanceContainer: LinearLayout
+    private lateinit var essentialsContainer: LinearLayout
+    private lateinit var previewContainer: LinearLayout
+    private lateinit var chipsContainer: LinearLayout
+    private lateinit var commandBarContainer: LinearLayout
+    private lateinit var commandInput: EditText
+    private lateinit var commandSendBtn: TextView
+    private lateinit var homeScroll: ScrollView
+
+    // Drawer UI components
+    private lateinit var drawerHeaderTitle: TextView
+    private lateinit var drawerCloseBtn: TextView
+    private lateinit var drawerSearchInput: EditText
+    private lateinit var drawerListView: ListView
+    private lateinit var azStrip: LinearLayout
+    private var drawerAdapter: ArrayAdapter<AppEntry>? = null
+
+    // Notification Hub UI components
+    private lateinit var hubTitle: TextView
+    private lateinit var hubClearBtn: TextView
+    private lateinit var hubCloseBtn: TextView
+    private lateinit var hubListContainer: LinearLayout
+
+    // Settings UI container
+    private lateinit var settingsContent: LinearLayout
+
+    private lateinit var gestureDetector: GestureDetector
+
+    private val systemReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_TIME_TICK, Intent.ACTION_BATTERY_CHANGED -> updateClockAndMeta()
+                Intent.ACTION_USER_PRESENT -> {
+                    storage.incrementUnlocks()
+                    updateClockAndMeta()
+                }
+                Intent.ACTION_PACKAGE_ADDED, Intent.ACTION_PACKAGE_REMOVED -> loadInstalledApps()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        storage = Storage(this)
+        activeTheme = Themes.byId(storage.themeId)
+
+        initTorch()
+
+        gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                if (e1 == null || !isHomeVisible()) return false
+                val dy = e1.y - e2.y
+                val dx = e2.x - e1.x
+                if (dy > dp(70) && dy > abs(dx) && velocityY < -600) {
+                    openDrawer()
+                    return true
+                }
+                if (dx > dp(70) && dx > abs(dy) && velocityX > 600) {
+                    openHub()
+                    return true
+                }
+                return false
+            }
+        })
+
+        buildUI()
+        applyThemeToUI()
+        loadInstalledApps()
+        registerSystemReceivers()
+
+        NotificationHubService.onChanged = {
+            mainHandler.post {
+                updateHubBadge()
+                if (hubLayer.visibility == View.VISIBLE) renderHubContent()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateClockAndMeta()
+        updateHubBadge()
+        renderGlance()
+        renderEssentials()
+        startFocusTickerIfNeeded()
+        if (hubLayer.visibility == View.VISIBLE) renderHubContent()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        mainHandler.removeCallbacks(focusTickRunnable)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        returnToHome()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        NotificationHubService.onChanged = null
+        mainHandler.removeCallbacks(focusTickRunnable)
+        runCatching { cameraManager?.unregisterTorchCallback(torchCallback) }
+        runCatching { unregisterReceiver(systemReceiver) }
+        bgExecutor.shutdownNow()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_CONTACTS) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val pending = pendingContactCommand
+            pendingContactCommand = null
+            if (granted && pending != null) {
+                when (pending) {
+                    is CommandAction.Call -> executeCall(pending.target)
+                    is CommandAction.Message -> executeMessage(pending.target, pending.body)
+                    else -> {}
+                }
+            } else if (!granted) {
+                Toast.makeText(this, "Contacts permission denied — use phone numbers directly", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            keypadOverlay.visibility == View.VISIBLE -> keypadOverlay.dismiss(countAsAvoided = true)
+            settingsLayer.visibility == View.VISIBLE -> showHome()
+            drawerLayer.visibility == View.VISIBLE -> showHome()
+            hubLayer.visibility == View.VISIBLE -> showHome()
+            commandInput.text.isNotEmpty() -> {
+                commandInput.setText("")
+                hideKeyboard()
+            }
+            else -> {
+                // Default launcher stays on Home
+            }
+        }
+    }
+
+    private fun isHomeVisible(): Boolean =
+        drawerLayer.visibility != View.VISIBLE &&
+            hubLayer.visibility != View.VISIBLE &&
+            settingsLayer.visibility != View.VISIBLE &&
+            keypadOverlay.visibility != View.VISIBLE
+
+    private fun initTorch() {
+        runCatching {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            cameraManager = cm
+            torchCameraId = cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val isBack = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                hasFlash && isBack
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            cm.registerTorchCallback(torchCallback, mainHandler)
+        }
+    }
+
+    private fun toggleTorch() {
+        val cm = cameraManager
+        val id = torchCameraId
+        if (cm == null || id == null) {
+            Toast.makeText(this, "Flashlight unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching {
+            cm.setTorchMode(id, !torchOn)
+            torchOn = !torchOn
+            renderQuickChips()
+        }.onFailure {
+            Toast.makeText(this, "Could not toggle flashlight", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun registerSystemReceivers() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        safeRegister(filter)
+
+        val pkgFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        safeRegister(pkgFilter)
+    }
+
+    private fun safeRegister(filter: IntentFilter) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(systemReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(systemReceiver, filter)
+        }
+    }
+
+    private fun buildUI() {
+        rootFrame = FrameLayout(this)
+
+        buildHomeLayer()
+        buildDrawerLayer()
+        buildHubLayer()
+        buildSettingsLayer()
+        keypadOverlay = KeypadOverlay(this)
+
+        val match = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        rootFrame.addView(homeLayer, match)
+        rootFrame.addView(drawerLayer, match)
+        rootFrame.addView(hubLayer, match)
+        rootFrame.addView(settingsLayer, match)
+        rootFrame.addView(keypadOverlay, match)
+
+        setContentView(rootFrame)
+    }
+
+    private fun buildHomeLayer() {
+        homeLayer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(22), dp(20), dp(14))
+        }
+
+        // Top Bar: Clock + Hub Badge + Settings button
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+
+        val clockCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        clockText = TextView(this).apply {
+            textSize = 46f
+            setOnClickListener {
+                runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+            }
+        }
+
+        metaText = TextView(this).apply {
+            textSize = 13f
+            setPadding(dp(2), dp(2), 0, dp(6))
+            setOnClickListener { openSettings() }
+        }
+
+        focusPill = TextView(this).apply {
+            textSize = 12f
+            letterSpacing = 0.08f
+            visibility = View.GONE
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setOnClickListener {
+                storage.focusEndTimeMillis = 0L
+                updateFocusPill()
+                Toast.makeText(this@MainActivity, "Focus session stopped", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        clockCol.addView(clockText)
+        clockCol.addView(metaText)
+        clockCol.addView(focusPill, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(4); bottomMargin = dp(4) })
+
+        val rightActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        hubBadgeBtn = TextView(this).apply {
+            textSize = 12f
+            visibility = View.GONE
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setOnClickListener { openHub() }
+        }
+
+        settingsIconBtn = TextView(this).apply {
+            text = "⋯"
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(4), dp(4), dp(12))
+            setOnClickListener { openSettings() }
+        }
+
+        rightActions.addView(hubBadgeBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(6) })
+        rightActions.addView(settingsIconBtn)
+
+        headerRow.addView(clockCol)
+        headerRow.addView(rightActions)
+        homeLayer.addView(headerRow)
+
+        // Middle Scrollable Area (Day at a Glance + Pinned Essentials)
+        homeScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+            setOnTouchListener { _, ev ->
+                gestureDetector.onTouchEvent(ev)
+                false
+            }
+        }
+
+        val scrollInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(16))
+        }
+
+        glanceContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        essentialsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, dp(8))
+        }
+
+        scrollInner.addView(glanceContainer)
+        scrollInner.addView(essentialsContainer)
+        homeScroll.addView(scrollInner)
+        homeLayer.addView(homeScroll)
+
+        // Live Command Preview / Inline App & Contact Results Strip
+        previewContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val previewLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
+        homeLayer.addView(previewContainer, previewLp)
+
+        // Quick Action Chips
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        chipsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        chipScroll.addView(chipsContainer)
+        homeLayer.addView(chipScroll)
+
+        // Bottom Command Pill (Minimal Phone 2 signature)
+        commandBarContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(6), dp(8), dp(6))
+        }
+
+        commandInput = EditText(this).apply {
+            hint = "Type app or command..."
+            textSize = 15f
+            isSingleLine = true
+            background = null
+            imeOptions = EditorInfo.IME_ACTION_GO
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(0, dp(8), dp(8), dp(8))
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                    executeCommandInput()
+                    true
+                } else false
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    updateCommandPreview(s?.toString().orEmpty())
+                }
+            })
+        }
+
+        commandSendBtn = TextView(this).apply {
+            text = "→"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setOnClickListener { executeCommandInput() }
+        }
+        val sendLp = LinearLayout.LayoutParams(dp(40), dp(36))
+
+        commandBarContainer.addView(commandInput)
+        commandBarContainer.addView(commandSendBtn, sendLp)
+        homeLayer.addView(commandBarContainer)
+    }
+
+    private fun buildDrawerLayer() {
+        drawerLayer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(18), dp(18), dp(8), dp(12))
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, dp(10), dp(10))
+        }
+
+        drawerHeaderTitle = TextView(this).apply {
+            text = "ALL APPS"
+            textSize = 13f
+            letterSpacing = 0.16f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        drawerCloseBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 18f
+            setPadding(dp(12), dp(6), dp(6), dp(6))
+            setOnClickListener { showHome() }
+        }
+
+        topRow.addView(drawerHeaderTitle)
+        topRow.addView(drawerCloseBtn)
+        drawerLayer.addView(topRow)
+
+        drawerSearchInput = EditText(this).apply {
+            hint = "Filter apps..."
+            textSize = 15f
+            isSingleLine = true
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    refreshDrawerList(s?.toString().orEmpty())
+                }
+            })
+        }
+        val searchLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            rightMargin = dp(10)
+            bottomMargin = dp(10)
+        }
+        drawerLayer.addView(drawerSearchInput, searchLp)
+
+        val bodyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+
+        drawerListView = ListView(this).apply {
+            divider = null
+            dividerHeight = 0
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            setOnItemClickListener { _, _, position, _ ->
+                drawerFilteredApps.getOrNull(position)?.let { requestLaunchApp(it) }
+            }
+            setOnItemLongClickListener { _, _, position, _ ->
+                drawerFilteredApps.getOrNull(position)?.let { showAppOptionsDialog(it) }
+                true
+            }
+        }
+
+        azStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        bodyRow.addView(drawerListView)
+        bodyRow.addView(azStrip)
+        drawerLayer.addView(bodyRow)
+    }
+
+    private fun buildHubLayer() {
+        hubLayer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(20), dp(22), dp(20), dp(16))
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(14))
+        }
+
+        hubTitle = TextView(this).apply {
+            text = "NOTIFICATION HUB"
+            textSize = 13f
+            letterSpacing = 0.16f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        hubClearBtn = TextView(this).apply {
+            text = "Clear"
+            textSize = 13f
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener {
+                NotificationHubService.clearAll()
+            }
+        }
+
+        hubCloseBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 18f
+            setPadding(dp(12), dp(6), dp(4), dp(6))
+            setOnClickListener { showHome() }
+        }
+
+        topRow.addView(hubTitle)
+        topRow.addView(hubClearBtn)
+        topRow.addView(hubCloseBtn)
+        hubLayer.addView(topRow)
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        hubListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(hubListContainer)
+        hubLayer.addView(scroll)
+    }
+
+    private fun buildSettingsLayer() {
+        settingsLayer = ScrollView(this).apply {
+            visibility = View.GONE
+            isVerticalScrollBarEnabled = false
+        }
+        settingsContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(22), dp(20), dp(28))
+        }
+        settingsLayer.addView(settingsContent)
+    }
+
+    private fun applyThemeToUI() {
+        window.statusBarColor = activeTheme.bg
+        window.navigationBarColor = activeTheme.bg
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(
+                if (activeTheme.isLight) mask else 0, mask
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            var flags = window.decorView.systemUiVisibility
+            @Suppress("DEPRECATION")
+            flags = if (activeTheme.isLight) {
+                flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            } else {
+                flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            }
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = flags
+        }
+
+        val radius = if (activeTheme.monoStyle) 4 else 24
+        rootFrame.setBackgroundColor(activeTheme.bg)
+        homeLayer.setBackgroundColor(activeTheme.bg)
+        drawerLayer.setBackgroundColor(activeTheme.bg)
+        hubLayer.setBackgroundColor(activeTheme.bg)
+        settingsLayer.setBackgroundColor(activeTheme.bg)
+
+        clockText.setTextColor(activeTheme.textPrimary)
+        clockText.typeface = if (activeTheme.monoStyle) Typeface.MONOSPACE
+        else Typeface.create("sans-serif-light", Typeface.NORMAL)
+
+        metaText.setTextColor(activeTheme.textSecondary)
+        metaText.typeface = activeTheme.primaryTypeface()
+
+        focusPill.typeface = Typeface.MONOSPACE
+        focusPill.setTextColor(activeTheme.accentText)
+        focusPill.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, if (activeTheme.monoStyle) 3 else 12, 0)
+
+        hubBadgeBtn.typeface = activeTheme.primaryTypeface()
+        hubBadgeBtn.setTextColor(activeTheme.textPrimary)
+        hubBadgeBtn.background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 3 else 12, 1)
+
+        settingsIconBtn.setTextColor(activeTheme.textSecondary)
+
+        previewContainer.background = roundedDrawable(
+            activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1
+        )
+
+        commandBarContainer.background = roundedDrawable(activeTheme.surface, activeTheme.border, radius, 1)
+        commandInput.setTextColor(activeTheme.textPrimary)
+        commandInput.setHintTextColor(activeTheme.textSecondary)
+        commandInput.typeface = activeTheme.primaryTypeface()
+
+        updateSendButtonState(commandInput.text.isNotEmpty())
+
+        drawerHeaderTitle.setTextColor(activeTheme.textSecondary)
+        drawerHeaderTitle.typeface = activeTheme.primaryTypeface()
+        drawerCloseBtn.setTextColor(activeTheme.textPrimary)
+
+        drawerSearchInput.setTextColor(activeTheme.textPrimary)
+        drawerSearchInput.setHintTextColor(activeTheme.textSecondary)
+        drawerSearchInput.typeface = activeTheme.primaryTypeface()
+        drawerSearchInput.background = roundedDrawable(
+            activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1
+        )
+
+        hubTitle.setTextColor(activeTheme.textSecondary)
+        hubTitle.typeface = activeTheme.primaryTypeface()
+        hubClearBtn.setTextColor(activeTheme.accent)
+        hubClearBtn.typeface = activeTheme.primaryTypeface()
+        hubCloseBtn.setTextColor(activeTheme.textPrimary)
+
+        renderQuickChips()
+        renderGlance()
+        renderEssentials()
+        renderAzStrip()
+        refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+        updateClockAndMeta()
+        updateHubBadge()
+        updateFocusPill()
+    }
+
+    private fun updateSendButtonState(active: Boolean) {
+        val radius = if (activeTheme.monoStyle) 4 else 18
+        if (active) {
+            commandSendBtn.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, radius, 0)
+            commandSendBtn.setTextColor(activeTheme.accentText)
+        } else {
+            commandSendBtn.background = roundedDrawable(activeTheme.bg, activeTheme.border, radius, 1)
+            commandSendBtn.setTextColor(activeTheme.textSecondary)
+        }
+    }
+
+    private fun renderQuickChips() {
+        chipsContainer.removeAllViews()
+        val torchLabel = if (torchOn) "● Torch" else "Torch"
+        val chips = listOf(
+            "All Apps" to { openDrawer() },
+            "Hub" to { openHub() },
+            "- To-Do" to { prefillCommand("- ") },
+            "# Note" to { prefillCommand("# ") },
+            "Focus" to { startFocusSession(25) },
+            torchLabel to { toggleTorch() },
+            "= Calc" to { prefillCommand("= ") }
+        )
+        val chipRadius = if (activeTheme.monoStyle) 3 else 14
+        chips.forEach { (label, action) ->
+            val isTorchActive = label.startsWith("●")
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 12f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(if (isTorchActive) activeTheme.accentText else activeTheme.textSecondary)
+                background = roundedDrawable(
+                    if (isTorchActive) activeTheme.accent else activeTheme.surface,
+                    if (isTorchActive) Color.TRANSPARENT else activeTheme.border,
+                    chipRadius,
+                    if (isTorchActive) 0 else 1
+                )
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setOnClickListener { action() }
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(8) }
+            chipsContainer.addView(tv, lp)
+        }
+    }
+
+    private fun prefillCommand(prefix: String) {
+        commandInput.setText(prefix)
+        commandInput.setSelection(prefix.length)
+        commandInput.requestFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(commandInput, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun updateClockAndMeta() {
+        val now = Date()
+        clockText.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+        val dateStr = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now)
+        val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val unlocks = storage.getUnlocksToday()
+        metaText.text = "$dateStr  ·  $pct%  ·  $unlocks unlocks"
+    }
+
+    private fun updateHubBadge() {
+        val count = NotificationHubService.count()
+        if (count > 0) {
+            hubBadgeBtn.text = if (count == 1) "1 alert" else "$count alerts"
+            hubBadgeBtn.visibility = View.VISIBLE
+        } else {
+            hubBadgeBtn.visibility = View.GONE
+        }
+    }
+
+    private fun startFocusSession(minutes: Int) {
+        storage.focusEndTimeMillis = System.currentTimeMillis() + minutes * 60_000L
+        startFocusTickerIfNeeded()
+        Toast.makeText(this, "Focus timer started (${minutes}m)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun startFocusTickerIfNeeded() {
+        mainHandler.removeCallbacks(focusTickRunnable)
+        updateFocusPill()
+        if (storage.focusEndTimeMillis > System.currentTimeMillis()) {
+            mainHandler.postDelayed(focusTickRunnable, 1000L)
+        }
+    }
+
+    private fun updateFocusPill() {
+        val end = storage.focusEndTimeMillis
+        if (end <= 0L) {
+            focusPill.visibility = View.GONE
+            return
+        }
+        val remMs = end - System.currentTimeMillis()
+        if (remMs <= 0L) {
+            storage.focusEndTimeMillis = 0L
+            focusPill.visibility = View.GONE
+            rootFrame.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            Toast.makeText(this, "Focus session complete", Toast.LENGTH_LONG).show()
+            return
+        }
+        val totalSecs = (remMs / 1000L).toInt()
+        val mins = totalSecs / 60
+        val secs = totalSecs % 60
+        focusPill.text = String.format(Locale.US, "FOCUS  %02d:%02d  ✕", mins, secs)
+        focusPill.visibility = View.VISIBLE
+    }
+
+    private fun renderGlance() {
+        glanceContainer.removeAllViews()
+        val tasks = storage.getTasks()
+        val notes = storage.getNotes()
+        if (tasks.isEmpty() && notes.isEmpty()) return
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedDrawable(
+                activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1
+            )
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+
+        tasks.take(5).forEach { task ->
+            val row = TextView(this).apply {
+                text = (if (task.done) "☑  " else "☐  ") + task.text
+                textSize = 14f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(if (task.done) activeTheme.textSecondary else activeTheme.textPrimary)
+                if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                setPadding(0, dp(5), 0, dp(5))
+                setOnClickListener {
+                    storage.toggleTask(task.id)
+                    renderGlance()
+                }
+                setOnLongClickListener {
+                    storage.deleteTask(task.id)
+                    renderGlance()
+                    Toast.makeText(this@MainActivity, "Task removed", Toast.LENGTH_SHORT).show()
+                    true
+                }
+            }
+            card.addView(row)
+        }
+
+        notes.take(3).forEach { note ->
+            val row = TextView(this).apply {
+                text = "#  ${note.text}"
+                textSize = 13f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.textSecondary)
+                setPadding(0, dp(5), 0, dp(5))
+                setOnLongClickListener {
+                    storage.deleteNote(note.id)
+                    renderGlance()
+                    Toast.makeText(this@MainActivity, "Note removed", Toast.LENGTH_SHORT).show()
+                    true
+                }
+            }
+            card.addView(row)
+        }
+
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12) }
+        glanceContainer.addView(card, lp)
+    }
+
+    private fun renderEssentials() {
+        essentialsContainer.removeAllViews()
+        val pinnedPkgs = storage.getPinnedPackages()
+        val appMap = allApps.associateBy { it.packageName }
+        val pinnedApps = pinnedPkgs.mapNotNull { appMap[it] }
+
+        if (pinnedApps.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "Swipe up for All Apps, swipe right for Notification Hub. Long-press any app to pin essentials here."
+                textSize = 14f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.textSecondary)
+                setPadding(dp(2), dp(12), dp(2), dp(12))
+            }
+            essentialsContainer.addView(empty)
+            return
+        }
+
+        pinnedApps.forEach { app ->
+            val row = TextView(this).apply {
+                text = app.label
+                textSize = 21f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.textPrimary)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(11), dp(8), dp(11))
+                setOnClickListener { launchDirectly(app) }
+                setOnLongClickListener {
+                    showAppOptionsDialog(app)
+                    true
+                }
+            }
+            essentialsContainer.addView(row)
+        }
+    }
+
+    private fun updateCommandPreview(raw: String) {
+        updateSendButtonState(raw.isNotBlank())
+        previewContainer.removeAllViews()
+        inlineMatchedApps = emptyList()
+
+        if (raw.isBlank()) {
+            previewContainer.visibility = View.GONE
+            return
+        }
+
+        val parsed = CommandEngine.parse(raw)
+        if (parsed is CommandAction.Call || parsed is CommandAction.Message) {
+            val target = when (parsed) {
+                is CommandAction.Call -> parsed.target
+                is CommandAction.Message -> parsed.target
+                else -> ""
+            }
+            val matches = ContactsHelper.findContacts(this, target, limit = 3)
+            if (matches.isNotEmpty() && !ContactsHelper.isPhoneNumber(target)) {
+                matches.forEachIndexed { idx, match ->
+                    val prefix = if (parsed is CommandAction.Call) "Call" else "SMS"
+                    val tv = TextView(this).apply {
+                        text = "$prefix  →  ${match.displayName} (${match.phoneNumber})"
+                        textSize = 14f
+                        typeface = activeTheme.primaryTypeface()
+                        setTextColor(if (idx == 0) activeTheme.accent else activeTheme.textPrimary)
+                        setPadding(dp(4), dp(5), dp(4), dp(5))
+                        setOnClickListener {
+                            commandInput.setText("")
+                            hideKeyboard()
+                            if (parsed is CommandAction.Call) {
+                                dialNumber(match.phoneNumber)
+                            } else if (parsed is CommandAction.Message) {
+                                smsNumber(match.phoneNumber, parsed.body)
+                            }
+                        }
+                    }
+                    previewContainer.addView(tv)
+                }
+                previewContainer.visibility = View.VISIBLE
+                return
+            }
+        }
+
+        val hint = CommandEngine.previewHint(raw)
+        if (hint != null) {
+            val tv = TextView(this).apply {
+                text = hint
+                textSize = 14f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.accent)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                setOnClickListener { executeCommandInput() }
+            }
+            previewContainer.addView(tv)
+            previewContainer.visibility = View.VISIBLE
+            return
+        }
+
+        val q = raw.trim().lowercase(Locale.US)
+        val hidden = storage.getHiddenPackages()
+        inlineMatchedApps = allApps
+            .filter {
+                it.packageName !in hidden &&
+                    (it.label.lowercase(Locale.US).contains(q) ||
+                        it.originalLabel.lowercase(Locale.US).contains(q))
+            }
+            .sortedBy { !it.label.lowercase(Locale.US).startsWith(q) }
+            .take(5)
+
+        if (inlineMatchedApps.isEmpty()) {
+            val tv = TextView(this).apply {
+                text = "No app matches \"$raw\" · Press → to search web"
+                textSize = 13f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.textSecondary)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
+            previewContainer.addView(tv)
+        } else {
+            inlineMatchedApps.forEachIndexed { idx, app ->
+                val tv = TextView(this).apply {
+                    text = if (idx == 0) "▸  ${app.label}" else "   ${app.label}"
+                    textSize = 16f
+                    typeface = activeTheme.primaryTypeface()
+                    setTextColor(if (idx == 0) activeTheme.accent else activeTheme.textPrimary)
+                    setPadding(dp(4), dp(7), dp(4), dp(7))
+                    setOnClickListener {
+                        commandInput.setText("")
+                        hideKeyboard()
+                        requestLaunchApp(app)
+                    }
+                }
+                previewContainer.addView(tv)
+            }
+        }
+        previewContainer.visibility = View.VISIBLE
+    }
+
+    private fun executeCommandInput() {
+        val raw = commandInput.text?.toString().orEmpty().trim()
+        if (raw.isEmpty()) return
+
+        when (val action = CommandEngine.parse(raw)) {
+            is CommandAction.AddTask -> {
+                storage.addTask(action.text)
+                commandInput.setText("")
+                hideKeyboard()
+                renderGlance()
+            }
+            is CommandAction.AddNote -> {
+                storage.addNote(action.text)
+                commandInput.setText("")
+                hideKeyboard()
+                renderGlance()
+            }
+            is CommandAction.SetTimer -> {
+                val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(AlarmClock.EXTRA_LENGTH, action.seconds)
+                    if (action.label.isNotEmpty()) putExtra(AlarmClock.EXTRA_MESSAGE, action.label)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                }
+                commandInput.setText("")
+                hideKeyboard()
+                safeStartActivity(intent, "No clock app found")
+            }
+            is CommandAction.StartFocus -> {
+                commandInput.setText("")
+                hideKeyboard()
+                startFocusSession(action.minutes)
+            }
+            is CommandAction.StopFocus -> {
+                storage.focusEndTimeMillis = 0L
+                commandInput.setText("")
+                hideKeyboard()
+                updateFocusPill()
+                Toast.makeText(this, "Focus timer stopped", Toast.LENGTH_SHORT).show()
+            }
+            is CommandAction.SetAlarm -> {
+                val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                    putExtra(AlarmClock.EXTRA_HOUR, action.hour)
+                    putExtra(AlarmClock.EXTRA_MINUTES, action.minute)
+                    if (action.label.isNotEmpty()) putExtra(AlarmClock.EXTRA_MESSAGE, action.label)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                }
+                commandInput.setText("")
+                hideKeyboard()
+                safeStartActivity(intent, "No clock app found")
+            }
+            is CommandAction.Call -> {
+                commandInput.setText("")
+                hideKeyboard()
+                executeCall(action.target)
+            }
+            is CommandAction.Message -> {
+                commandInput.setText("")
+                hideKeyboard()
+                executeMessage(action.target, action.body)
+            }
+            is CommandAction.ToggleTorch -> {
+                commandInput.setText("")
+                hideKeyboard()
+                toggleTorch()
+            }
+            is CommandAction.OpenQuickSetting -> {
+                commandInput.setText("")
+                hideKeyboard()
+                val intentAction = when (action.target) {
+                    QuickSettingTarget.WIFI -> Settings.ACTION_WIFI_SETTINGS
+                    QuickSettingTarget.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
+                    QuickSettingTarget.SOUND -> Settings.ACTION_SOUND_SETTINGS
+                }
+                safeStartActivity(Intent(intentAction), "Cannot open ${action.target.label}")
+            }
+            is CommandAction.WebSearch -> {
+                val url = "https://duckduckgo.com/?q=${Uri.encode(action.query)}"
+                commandInput.setText("")
+                hideKeyboard()
+                safeStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "No browser found")
+            }
+            is CommandAction.MathResult -> {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("MinimalShell Calc", action.result))
+                Toast.makeText(this, "Copied ${action.result}", Toast.LENGTH_SHORT).show()
+                commandInput.setText("")
+                hideKeyboard()
+            }
+            is CommandAction.OpenHub -> {
+                commandInput.setText("")
+                hideKeyboard()
+                openHub()
+            }
+            is CommandAction.OpenSettings -> {
+                commandInput.setText("")
+                hideKeyboard()
+                openSettings()
+            }
+            is CommandAction.SearchApp -> {
+                val top = inlineMatchedApps.firstOrNull()
+                if (top != null) {
+                    commandInput.setText("")
+                    hideKeyboard()
+                    requestLaunchApp(top)
+                } else {
+                    val url = "https://duckduckgo.com/?q=${Uri.encode(action.query)}"
+                    commandInput.setText("")
+                    hideKeyboard()
+                    safeStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "No browser found")
+                }
+            }
+        }
+    }
+
+    private fun executeCall(target: String) {
+        if (ContactsHelper.isPhoneNumber(target)) {
+            dialNumber(target)
+            return
+        }
+        if (!ContactsHelper.hasPermission(this)) {
+            pendingContactCommand = CommandAction.Call(target)
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+            return
+        }
+        val match = ContactsHelper.findContacts(this, target, limit = 1).firstOrNull()
+        if (match != null) {
+            dialNumber(match.phoneNumber)
+        } else {
+            Toast.makeText(this, "No contact matching \"$target\"", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun executeMessage(target: String, body: String) {
+        if (ContactsHelper.isPhoneNumber(target)) {
+            smsNumber(target, body)
+            return
+        }
+        if (!ContactsHelper.hasPermission(this)) {
+            pendingContactCommand = CommandAction.Message(target, body)
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+            return
+        }
+        val match = ContactsHelper.findContacts(this, target, limit = 1).firstOrNull()
+        if (match != null) {
+            smsNumber(match.phoneNumber, body)
+        } else {
+            Toast.makeText(this, "No contact matching \"$target\"", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun dialNumber(number: String) {
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(number)}"))
+        safeStartActivity(intent, "No dialer app found")
+    }
+
+    private fun smsNumber(number: String, body: String) {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(number)}")).apply {
+            if (body.isNotEmpty()) putExtra("sms_body", body)
+        }
+        safeStartActivity(intent, "No messaging app found")
+    }
+
+    private fun loadInstalledApps() {
+        bgExecutor.execute {
+            val customLabels = storage.getCustomLabels()
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            @Suppress("DEPRECATION")
+            val resolved = packageManager.queryIntentActivities(intent, 0)
+            val list = resolved
+                .filter { it.activityInfo.packageName != packageName }
+                .map {
+                    val pkg = it.activityInfo.packageName
+                    val orig = it.loadLabel(packageManager).toString().trim()
+                    val display = customLabels[pkg]?.takeIf { l -> l.isNotBlank() } ?: orig
+                    AppEntry(
+                        label = display,
+                        originalLabel = orig,
+                        packageName = pkg,
+                        activityName = it.activityInfo.name
+                    )
+                }
+                .distinctBy { it.packageName }
+                .sortedBy { it.label.lowercase(Locale.US) }
+
+            if (!storage.seededDefaults && list.isNotEmpty()) {
+                val preferredKeywords = listOf("phone", "dialer", "messages", "whatsapp", "camera", "maps")
+                val seeds = mutableListOf<String>()
+                for (kw in preferredKeywords) {
+                    val found = list.firstOrNull {
+                        it.originalLabel.lowercase(Locale.US).contains(kw) ||
+                            it.packageName.lowercase(Locale.US).contains(kw)
+                    }
+                    if (found != null && found.packageName !in seeds) seeds.add(found.packageName)
+                    if (seeds.size >= 5) break
+                }
+                if (seeds.isNotEmpty()) storage.savePinnedPackages(seeds)
+                storage.seededDefaults = true
+            }
+
+            mainHandler.post {
+                allApps = list
+                renderEssentials()
+                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+            }
+        }
+    }
+
+    private fun refreshDrawerList(filter: String) {
+        val q = filter.trim().lowercase(Locale.US)
+        val hidden = storage.getHiddenPackages()
+        drawerFilteredApps = allApps.filter {
+            it.packageName !in hidden && (q.isEmpty() ||
+                it.label.lowercase(Locale.US).contains(q) ||
+                it.originalLabel.lowercase(Locale.US).contains(q))
+        }
+        val pinned = storage.getPinnedPackages().toSet()
+
+        drawerAdapter = object : ArrayAdapter<AppEntry>(this, 0, drawerFilteredApps) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                    textSize = 18f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(4), dp(11), dp(8), dp(11))
+                }
+                val item = drawerFilteredApps[position]
+                tv.typeface = activeTheme.primaryTypeface()
+                tv.setTextColor(activeTheme.textPrimary)
+                tv.text = if (item.packageName in pinned) "•  ${item.label}" else item.label
+                return tv
+            }
+        }
+        drawerListView.adapter = drawerAdapter
+    }
+
+    private fun renderAzStrip() {
+        azStrip.removeAllViews()
+        val letters = ('A'..'Z').map { it.toString() }
+        letters.forEach { letter ->
+            val tv = TextView(this).apply {
+                text = letter
+                textSize = 10f
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.CENTER
+                setTextColor(activeTheme.textSecondary)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+                setOnClickListener { jumpToLetter(letter) }
+            }
+            azStrip.addView(tv)
+        }
+        azStrip.setOnTouchListener { v, event ->
+            if (event.action == MotionEvent.ACTION_MOVE || event.action == MotionEvent.ACTION_DOWN) {
+                val idx = ((event.y / v.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                jumpToLetter(letters[idx])
+                true
+            } else false
+        }
+    }
+
+    private fun jumpToLetter(letter: String) {
+        val pos = drawerFilteredApps.indexOfFirst { it.label.startsWith(letter, ignoreCase = true) }
+        if (pos >= 0) drawerListView.setSelection(pos)
+    }
+
+    private fun renderHubContent() {
+        hubListContainer.removeAllViews()
+
+        if (!NotificationHubService.isPermissionGranted(this)) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1)
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            card.addView(TextView(this).apply {
+                text = "Read notifications here as calm plain text — without opening distracting apps."
+                textSize = 14f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.textPrimary)
+                setPadding(0, 0, 0, dp(14))
+            })
+            card.addView(TextView(this).apply {
+                text = "Enable Notification Access"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.accentText)
+                background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, if (activeTheme.monoStyle) 4 else 12, 0)
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                setOnClickListener {
+                    safeStartActivity(
+                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                        "Open Android Settings > Notification Access"
+                    )
+                }
+            })
+            hubListContainer.addView(card)
+            hubClearBtn.visibility = View.GONE
+            return
+        }
+
+        val entries = NotificationHubService.getEntries()
+        hubClearBtn.visibility = if (entries.isNotEmpty()) View.VISIBLE else View.GONE
+
+        if (entries.isEmpty()) {
+            hubListContainer.addView(TextView(this).apply {
+                text = "All clear. Nothing demanding your attention."
+                textSize = 15f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.textSecondary)
+                setPadding(dp(2), dp(24), dp(2), dp(12))
+            })
+            return
+        }
+
+        entries.forEach { entry ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setOnClickListener {
+                    val sent = runCatching {
+                        entry.contentIntent?.send()
+                        entry.contentIntent != null
+                    }.getOrDefault(false)
+                    if (!sent) {
+                        val launchIntent = packageManager.getLaunchIntentForPackage(entry.packageName)
+                        if (launchIntent != null) safeStartActivity(launchIntent, "Cannot open ${entry.appLabel}")
+                    }
+                }
+                setOnLongClickListener {
+                    NotificationHubService.dismiss(entry.key)
+                    true
+                }
+            }
+
+            val relTime = DateUtils.getRelativeTimeSpanString(
+                entry.postTime,
+                System.currentTimeMillis(),
+                DateUtils.MINUTE_IN_MILLIS,
+                DateUtils.FORMAT_ABBREV_RELATIVE
+            ).toString()
+
+            card.addView(TextView(this).apply {
+                text = "${entry.appLabel.uppercase(Locale.US)}  ·  $relTime"
+                textSize = 11f
+                letterSpacing = 0.08f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.accent)
+            })
+
+            if (entry.title.isNotEmpty()) {
+                card.addView(TextView(this).apply {
+                    text = entry.title
+                    textSize = 15f
+                    typeface = activeTheme.primaryTypeface()
+                    setTextColor(activeTheme.textPrimary)
+                    setPadding(0, dp(4), 0, 0)
+                })
+            }
+
+            if (entry.text.isNotEmpty()) {
+                card.addView(TextView(this).apply {
+                    text = entry.text
+                    textSize = 13f
+                    maxLines = 3
+                    ellipsize = TextUtils.TruncateAt.END
+                    typeface = activeTheme.primaryTypeface()
+                    setTextColor(activeTheme.textSecondary)
+                    setPadding(0, dp(3), 0, 0)
+                })
+            }
+
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            hubListContainer.addView(card, lp)
+        }
+    }
+
+    private fun requestLaunchApp(app: AppEntry) {
+        val isEssential = app.packageName in storage.getPinnedPackages()
+        if (!storage.frictionEnabled || isEssential) {
+            launchDirectly(app)
+        } else {
+            hideKeyboard()
+            keypadOverlay.show(
+                appName = app.label,
+                activeTheme = theme,
+                onSuccess = { launchDirectly(app) },
+                onCancel = { storage.incrementPausedAvoided() }
+            )
+        }
+    }
+
+    private fun launchDirectly(app: AppEntry) {
+        storage.incrementLaunches()
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            component = ComponentName(app.packageName, app.activityName)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        }
+        safeStartActivity(intent, "Unable to open ${app.label}")
+    }
+
+    private fun showAppOptionsDialog(app: AppEntry) {
+        val pinned = storage.getPinnedPackages()
+        val isPinned = app.packageName in pinned
+        val options = arrayOf(
+            if (isPinned) "Unpin from Home" else "Pin to Home (Essential)",
+            "Rename App",
+            "Hide App",
+            "App Info"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(app.label)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        if (isPinned) pinned.remove(app.packageName) else pinned.add(app.packageName)
+                        storage.savePinnedPackages(pinned)
+                        renderEssentials()
+                        refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                    }
+                    1 -> showRenameDialog(app)
+                    2 -> {
+                        val hidden = storage.getHiddenPackages()
+                        hidden.add(app.packageName)
+                        storage.saveHiddenPackages(hidden)
+                        if (isPinned) {
+                            pinned.remove(app.packageName)
+                            storage.savePinnedPackages(pinned)
+                        }
+                        renderEssentials()
+                        refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                    }
+                    3 -> {
+                        val infoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:${app.packageName}")
+                        }
+                        safeStartActivity(infoIntent, "Cannot open App Info")
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showRenameDialog(app: AppEntry) {
+        val input = EditText(this).apply {
+            setText(app.label)
+            hint = app.originalLabel
+            setSingleLine(true)
+            setSelection(text.length)
+        }
+        val wrap = FrameLayout(this).apply {
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Rename ${app.originalLabel}")
+            .setView(wrap)
+            .setPositiveButton("Save") { _, _ ->
+                storage.setCustomLabel(app.packageName, input.text.toString())
+                loadInstalledApps()
+            }
+            .setNeutralButton("Reset") { _, _ ->
+                storage.setCustomLabel(app.packageName, null)
+                loadInstalledApps()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openDrawer() {
+        hideKeyboard()
+        drawerSearchInput.setText("")
+        refreshDrawerList("")
+        drawerLayer.visibility = View.VISIBLE
+        hubLayer.visibility = View.GONE
+        settingsLayer.visibility = View.GONE
+    }
+
+    private fun openHub() {
+        hideKeyboard()
+        renderHubContent()
+        hubLayer.visibility = View.VISIBLE
+        drawerLayer.visibility = View.GONE
+        settingsLayer.visibility = View.GONE
+    }
+
+    private fun openSettings() {
+        hideKeyboard()
+        renderSettingsScreen()
+        settingsLayer.visibility = View.VISIBLE
+        drawerLayer.visibility = View.GONE
+        hubLayer.visibility = View.GONE
+    }
+
+    private fun showHome() {
+        hideKeyboard()
+        drawerLayer.visibility = View.GONE
+        hubLayer.visibility = View.GONE
+        settingsLayer.visibility = View.GONE
+        keypadOverlay.dismiss(countAsAvoided = false)
+        renderGlance()
+        renderEssentials()
+        updateClockAndMeta()
+        updateHubBadge()
+    }
+
+    private fun returnToHome() {
+        commandInput.setText("")
+        showHome()
+    }
+
+    private fun renderSettingsScreen() {
+        settingsContent.removeAllViews()
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(16))
+        }
+        topRow.addView(TextView(this).apply {
+            text = "MINIMALSHELL SETTINGS"
+            textSize = 13f
+            letterSpacing = 0.16f
+            typeface = activeTheme.primaryTypeface()
+            setTextColor(activeTheme.textSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        topRow.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 18f
+            setTextColor(activeTheme.textPrimary)
+            setPadding(dp(12), dp(4), dp(4), dp(4))
+            setOnClickListener { showHome() }
+        })
+        settingsContent.addView(topRow)
+
+        addSectionTitle("TODAY'S INSIGHTS")
+        settingsContent.addView(TextView(this).apply {
+            text = "Unlocks: ${storage.getUnlocksToday()}   ·   App opens: ${storage.getLaunchesToday()}\nImpulses paused: ${storage.getAvoidedToday()}"
+            textSize = 14f
+            typeface = activeTheme.primaryTypeface()
+            setTextColor(activeTheme.textPrimary)
+            setLineSpacing(dp(4).toFloat(), 1f)
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        })
+
+        addSectionTitle("DIGITAL DETOX")
+        val frictionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        frictionRow.addView(TextView(this).apply {
+            text = "4-digit pause on non-essential apps"
+            textSize = 14f
+            typeface = activeTheme.primaryTypeface()
+            setTextColor(activeTheme.textPrimary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        frictionRow.addView(Switch(this).apply {
+            isChecked = storage.frictionEnabled
+            setOnCheckedChangeListener { _, checked -> storage.frictionEnabled = checked }
+        })
+        settingsContent.addView(frictionRow)
+
+        addSectionTitle("PERMISSIONS")
+        val notifGranted = NotificationHubService.isPermissionGranted(this)
+        settingsContent.addView(makeSettingsActionRow(
+            if (notifGranted) "Notification Hub  ·  Enabled" else "Enable Notification Hub Access"
+        ) {
+            safeStartActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                "Open Android Settings > Notification Access"
+            )
+        })
+        val contactsGranted = ContactsHelper.hasPermission(this)
+        settingsContent.addView(makeSettingsActionRow(
+            if (contactsGranted) "Contact Lookup (call/msg)  ·  Enabled" else "Enable Contacts for call / msg commands"
+        ) {
+            if (!contactsGranted) {
+                requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+            } else {
+                Toast.makeText(this, "Contacts lookup already enabled", Toast.LENGTH_SHORT).show()
+            }
+        })
+
+        addSectionTitle("DISPLAY THEME")
+        Themes.ALL.forEach { t ->
+            val selected = t.id == activeTheme.id
+            val btn = TextView(this).apply {
+                text = (if (selected) "●  " else "○  ") + t.label
+                textSize = 15f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(if (selected) activeTheme.accent else activeTheme.textPrimary)
+                background = roundedDrawable(
+                    activeTheme.surface,
+                    if (selected) activeTheme.accent else activeTheme.border,
+                    if (activeTheme.monoStyle) 4 else 12,
+                    1
+                )
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setOnClickListener {
+                    storage.themeId = t.id
+                    activeTheme = t
+                    applyThemeToUI()
+                    renderSettingsScreen()
+                }
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+            settingsContent.addView(btn, lp)
+        }
+
+        val hiddenPkgs = storage.getHiddenPackages()
+        if (hiddenPkgs.isNotEmpty()) {
+            addSectionTitle("HIDDEN APPS (TAP TO RESTORE)")
+            val appMap = allApps.associateBy { it.packageName }
+            hiddenPkgs.forEach { pkg ->
+                val label = appMap[pkg]?.label ?: pkg
+                settingsContent.addView(TextView(this).apply {
+                    text = "Restore  $label"
+                    textSize = 14f
+                    typeface = activeTheme.primaryTypeface()
+                    setTextColor(activeTheme.textPrimary)
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
+                    setOnClickListener {
+                        hiddenPkgs.remove(pkg)
+                        storage.saveHiddenPackages(hiddenPkgs)
+                        refreshDrawerList("")
+                        renderSettingsScreen()
+                    }
+                })
+            }
+        }
+
+        addSectionTitle("LAUNCHER")
+        settingsContent.addView(TextView(this).apply {
+            text = "Set / Switch Default Home App"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            typeface = activeTheme.primaryTypeface()
+            setTextColor(activeTheme.accentText)
+            background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, if (activeTheme.monoStyle) 4 else 12, 0)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setOnClickListener {
+                safeStartActivity(Intent(Settings.ACTION_HOME_SETTINGS), "Open Android Settings > Default Apps")
+            }
+        })
+
+        addSectionTitle("COMMAND REFERENCE")
+        settingsContent.addView(TextView(this).apply {
+            text = """
+                - buy milk       → Add To-Do on Home
+                # gate code 4421 → Save quick Note
+                !10m tea         → Start 10 min Timer
+                focus 25m        → In-launcher Focus countdown
+                alarm 07:30      → Set Alarm
+                call mom         → Dial contact or number
+                msg mom hi       → Compose SMS
+                torch            → Toggle rear flashlight
+                wifi / bt / dnd  → Quick system settings
+                ? query          → Web Search
+                = 245 * 18       → Calc (tap → to copy)
+                /hub             → Notification Hub
+            """.trimIndent()
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextColor(activeTheme.textSecondary)
+            setLineSpacing(dp(4).toFloat(), 1f)
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        })
+    }
+
+    private fun makeSettingsActionRow(label: String, onClick: () -> Unit): View {
+        val tv = TextView(this).apply {
+            text = label
+            textSize = 14f
+            typeface = activeTheme.primaryTypeface()
+            setTextColor(activeTheme.textPrimary)
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setOnClickListener { onClick() }
+        }
+        tv.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
+        return tv
+    }
+
+    private fun addSectionTitle(title: String) {
+        settingsContent.addView(TextView(this).apply {
+            text = title
+            textSize = 11f
+            letterSpacing = 0.14f
+            typeface = activeTheme.primaryTypeface()
+            setTextColor(activeTheme.textSecondary)
+            setPadding(dp(2), dp(18), 0, dp(8))
+        })
+    }
+
+    private fun safeStartActivity(intent: Intent, fallbackMsg: String) {
+        runCatching { startActivity(intent) }
+            .onFailure { Toast.makeText(this, fallbackMsg, Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(commandInput.windowToken, 0)
+        commandInput.clearFocus()
+    }
+}

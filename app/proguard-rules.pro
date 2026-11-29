@@ -1,0 +1,2 @@
+-keep class com.minimalshell.launcher.MainActivity { *; }
+-keep class com.minimalshell.launcher.NotificationHubService { *; }

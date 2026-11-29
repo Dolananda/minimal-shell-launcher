@@ -2628,7 +2628,7 @@ class MainActivity : Activity() {
         actions.add(
             SheetAction(if (task.scheduledAt != null) "Reschedule time" else "Add to Timeline", accent = true) {
                 themedSheetOverlay.showTextInputSheet(
-                    title = "Schedule "${task.text}"",
+                    title = "Schedule \"${task.text}\"",
                     initialText = "",
                     hint = "e.g. 10am, tomorrow 7:30pm, in 30m",
                     theme = activeTheme,

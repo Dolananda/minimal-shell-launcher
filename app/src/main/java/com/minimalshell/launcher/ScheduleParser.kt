@@ -227,6 +227,7 @@ object ScheduleParser {
                     minute = 0
                     spans.add(m.range)
                 }
+                Unit
             }
         }
 

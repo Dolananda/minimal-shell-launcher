@@ -25,6 +25,7 @@ sealed class CommandAction {
     data class WebSearch(val query: String) : CommandAction()
     data class MathResult(val expression: String, val result: String) : CommandAction()
     object OpenHub : CommandAction()
+    object OpenCalendar : CommandAction()
     object OpenInsights : CommandAction()
     object OpenSettings : CommandAction()
     data class IncompleteCommand(val hint: String) : CommandAction()
@@ -36,7 +37,7 @@ object CommandEngine {
     private val keywordPrefixes = listOf(
         "todo", "note", "timer", "alarm", "call", "msg", "wa",
         "map", "maps", "web", "focus", "pomo", "torch", "flash",
-        "wifi", "bt", "bluetooth", "dnd", "sound", "hub", "insights", "stats"
+        "wifi", "bt", "bluetooth", "dnd", "sound", "hub", "insights", "stats", "timeline", "schedule"
     )
 
     fun isCommandKeywordPrefix(query: String): Boolean {
@@ -55,6 +56,7 @@ object CommandEngine {
         when (lower) {
             "/settings", "/config" -> return CommandAction.OpenSettings
             "/hub", "hub" -> return CommandAction.OpenHub
+            "/cal", "/timeline", "timeline", "/schedule", "schedule" -> return CommandAction.OpenCalendar
             "/insights", "insights", "/stats", "stats" -> return CommandAction.OpenInsights
             "torch", "/torch", "flash", "/flash" -> return CommandAction.ToggleTorch
             "wifi", "/wifi" -> return CommandAction.OpenQuickSetting(QuickSettingTarget.WIFI)
@@ -65,7 +67,7 @@ object CommandEngine {
         }
 
         if (input.startsWith("/")) {
-            return CommandAction.IncompleteCommand("Cmd    →  /hub · /insights · /settings · /torch · /wifi · /bt")
+            return CommandAction.IncompleteCommand("Cmd    →  /cal · /hub · /insights · /settings · /torch · /wifi · /bt")
         }
 
         if (lowerLeading.startsWith("focus ")) {
@@ -188,10 +190,22 @@ object CommandEngine {
         return CommandAction.SearchApp(input)
     }
 
-    fun previewHint(rawInput: String): String? {
+    fun previewHint(rawInput: String, use24h: Boolean = true): String? {
         if (rawInput.isBlank()) return null
         return when (val action = parse(rawInput)) {
-            is CommandAction.AddTask -> "To-Do  →  Add \"${action.text}\""
+            is CommandAction.AddTask -> {
+                val parsedSched = ScheduleParser.parse(action.text)
+                if (parsedSched.scheduledAtMillis != null) {
+                    val whenLabel = ScheduleParser.formatPreviewLabel(
+                        parsedSched.scheduledAtMillis,
+                        parsedSched.allDay,
+                        use24h
+                    )
+                    "Schedule → \"${parsedSched.cleanText}\"  ·  $whenLabel"
+                } else {
+                    "To-Do  →  Add \"${action.text}\""
+                }
+            }
             is CommandAction.AddNote -> "Note   →  Save \"${action.text}\""
             is CommandAction.SetTimer -> {
                 val mins = action.seconds / 60
@@ -218,6 +232,7 @@ object CommandEngine {
             is CommandAction.WebSearch -> "Web    →  Search \"${action.query}\""
             is CommandAction.MathResult -> "= ${action.result}   (tap → to copy)"
             is CommandAction.OpenHub -> "Hub    →  Open Notification Hub"
+            is CommandAction.OpenCalendar -> "Plan   →  Open Timeline Calendar"
             is CommandAction.OpenInsights -> "Stats  →  Open Screen Time Insights"
             is CommandAction.OpenSettings -> "System →  Open Settings"
             is CommandAction.IncompleteCommand -> action.hint

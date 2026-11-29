@@ -1,65 +1,54 @@
 # MinimalShell
 
-A lightweight, fast, distraction-free Android launcher built with pure Kotlin and zero third-party libraries. Everything you need—curated themes, studio fonts, 6 built-in minimalist icon styles, a universal command bar, and visual screen-time insights—works right out of the box with no extra downloads required.
+A lightweight, fast, distraction-free Android launcher built with pure Kotlin and zero third-party libraries. Curated themes, studio fonts, 6 built-in minimalist icon styles, a universal command bar, a smart Timeline Calendar, and visual screen-time insights—all working right out of the box.
 
 ## Features
 
 ### Minimal Home Screen
-- **Clean Header:** Displays the current time (12h/24h, tap for alarms), date, battery percentage, and notification alert badge.
-- **Day at a Glance:** View and check off To-Do items (tap to toggle, long-press to remove) and read quick Notes right on Home.
-- **Pinned Essentials Icon Grid:** Clean 3- or 4-column icon grid. Long-press any app to **Change Icon**, reorder (**Move Earlier / Move Later**), rename, unpin, hide, or open App Info.
-- **Quick Action Chips:** One-tap shortcuts for All Apps, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
+- **Clean Header:** Displays the current time (12h/24h, tap for alarms), date (tap for Timeline Calendar), battery percentage, and notification alert badge.
+- **Upcoming Event Banner:** Automatically highlights your next scheduled event on Home with a live countdown (`NOW` / `in 20m`) and one-tap completion.
+- **Separated To-Do & Notes Cards:** Distinct **TO-DO** and **NOTES** cards on Home, each featuring a theme-matched header icon, smart task sorting (active above completed), inline scheduled time badges, and one-tap **Clear done**.
+- **Drag-to-Rearrange Icon Grid:** Clean 3- or 4-column Home icon grid. Long-press any app for themed bottom sheets to **Rearrange Apps** (live drag-and-drop across rows), **Change Icon**, rename, unpin, hide, or open App Info.
+- **Quick Action Chips:** One-tap shortcuts for All Apps, Timeline, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
 
-### Built-In Icons, Shapes & Fonts (Zero Setup Required)
-- **6 Built-In Minimalist Icon Styles** powered by bundled open-source vector art (**Arcticons** brand icons, **Lucide** category icons, and **Pixelarticons** 24×24 pixel art):
-  - **Arcticons Line** — floating crisp monotone vectors
-  - **Outline Tile** — vectors inside theme-bordered tiles
-  - **Soft Fill** — translucent accent-tinted badges with crisp foreground vectors
-  - **Sticker** — bold solid accent badges with high-contrast glyphs
-  - **Pixel 24×24** — razor-sharp retro pixel art
-  - **Minimal Dots** — serene geometric shapes per app category
-- **4 Icon Shapes:** Switch between *Theme Shape*, *Squircle*, *Circle*, and *Sharp*.
-- **Searchable Built-In Icon Picker:** Long-press any app → **Change Icon** to pick from hundreds of bundled icons without installing anything extra.
-- **6 Bundled Studio Fonts + Custom Font Import:** Ships with *Outfit*, *Space Grotesk*, *Playfair Serif*, *JetBrains Mono*, *Barlow Condensed*, and *Silkscreen Pixel*—plus import any `.ttf` or `.otf` font from your device.
+### Smart To-Do → Timeline Calendar
+- **Natural Time Parsing:** Type `- Be at that place by 10am`, `- Call dad at 6:30 pm`, `- Gym tomorrow 7am`, `- Standup in 30m`, or `- Doctor on Fri 4pm` in the command bar—MinimalShell extracts the schedule reliably with a live preview before saving.
+- **Built-In Themed Timeline:** View a 7-day strip with scheduled-day indicators, an All-Day section, a chronological vertical timeline with a live `NOW` line, tap to check off, long-press to reschedule or delete, and `+ Add` to schedule directly.
+
+### Built-In Icons, Shapes & Studio Fonts (Zero Setup Required)
+- **6 Built-In Minimalist Icon Styles** powered by bundled open-source vectors (**Arcticons**, **Lucide**, and **Pixelarticons**): **Arcticons Line**, **Outline Tile**, **Soft Fill**, **Sticker**, **Pixel 24×24**, and **Minimal Dots**.
+- **4 Icon Shapes:** *Theme Shape*, *Squircle*, *Circle*, and *Sharp* (including consistent shape geometry on monogram fallbacks).
+- **6 Bundled Studio Fonts + Custom Font Import:** Ships with *Outfit*, *Space Grotesk*, *Playfair Serif*, *JetBrains Mono*, *Barlow Condensed*, and *Silkscreen Pixel* with true variable font weights—plus import any `.ttf` or `.otf` font from your device.
 - **8 Cohesive Themes:** **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**.
 
+### Notification Hub & Gestures
+- **One-Handed Hub UX:** Swipe right from Home to read incoming alerts as plain text; **swipe right on any notification card** to dismiss it, long-press to mute noisy apps, or tap the **bottom-centered `✕`** (or swipe left) to return Home.
+- **App Drawer & A–Z Bubble Scrubber:** Swipe up from Home for the A–Z drawer; slide along the right-side alphabet bar with a floating letter bubble and haptic ticks, or pull down at the top to jump into search.
+- **Swipe Down:** Expand Android's notification shade and quick settings from anywhere on Home.
+
 ### Visual Insights (`TODAY · WEEK · MONTH · YEAR`)
-Open from Settings (`⋯ → Insights`) or by typing `/insights`:
-- **Phone Time & Charts:** Track screen time across Today, Week, Month, and Year with hourly/daily/monthly bar charts and comparison deltas against your usual pace.
-- **Where It Went:** Visual split between **Essentials** (pinned apps) and **Non-essential** apps.
-- **Top Apps & Pickups:** Ranked app time breakdown, unlocks bar chart with trend deltas, and **Impulses Paused** count.
+Open from Settings (`⋯ → Insights`) or `/insights`:
+- **Phone Time & Charts:** Hourly, daily, and monthly screen-time bar charts with comparison deltas against your usual pace.
+- **Where It Went & Pickups:** Essentials vs. Non-essential split, Top Apps breakdown, unlocks chart, and **Impulses Paused** count.
 
 ### Command Bar
-Type anywhere from Home to launch apps or execute actions without bouncing between apps. Typing any command prefix automatically suppresses app search to keep results focused.
-
 | Command | Action |
 | :--- | :--- |
 | `<app name>` | Search apps (optional **Auto-Launch** on unique match) |
-| `- <task>` / `todo <task>` | Add a To-Do item to Home |
+| `- <task [time]>` / `todo ...` | Add a To-Do (auto-scheduled into Timeline if a time/date is present) |
 | `# <note>` / `note <note>` | Save a quick Note on Home |
 | `!<duration> [label]` / `timer ...` | Start a timer (e.g. `!10m tea`, `!90s`) |
-| `alarm <HH:MM[am/pm]> [label]` | Set an alarm directly (e.g. `alarm 07:30`, `alarm 7:30pm gym`) |
-| `focus [minutes]` / `pomo` | Start an in-launcher Focus countdown (defaults to 25m; `focus stop` to end) |
-| `call <name or number>` / `@<target>` | Place a direct call with live contact lookup (or open dialer via Settings toggle) |
-| `msg <name or number> [text]` | Compose an SMS with live contact lookup |
-| `wa <name or number> [text]` | Open a direct WhatsApp chat without opening your chat feed |
-| `map <place>` / `maps <place>` | Search a place or address in Maps |
-| `torch` / `flash` | Toggle the rear flashlight |
-| `wifi` / `bt` / `dnd` | Jump directly to Wi-Fi, Bluetooth, or Sound settings |
-| `? <query>` / `web <query>` | Search the web |
-| `= <expression>` | Inline calculator (tap `→` to copy result to clipboard) |
-| `/hub` · `/insights` · `/settings` | Jump straight to Notification Hub, Insights, or Settings |
-
-### Digital Detox, Notification Hub & Gestures
-- **4-Digit Short Pause:** Pinned essentials open instantly; non-essential apps prompt a 3×4 keypad with a random 4-digit code to interrupt reflexive opening (toggleable in Settings).
-- **Focus Mode:** Displays a subtle countdown pill under the clock and hides the Home notification badge until the session ends.
-- **Swipe Right / Left:** Open the plain-text **Notification Hub** (tap to open, long-press to dismiss or mute noisy apps) and swipe left to return Home.
-- **Swipe Up / Pull Down:** Open the A–Z App Drawer; pull down at the top of the list to focus search.
-- **Swipe Down:** Expand Android's notification shade and quick settings.
+| `alarm <HH:MM[am/pm]> [label]` | Set an alarm directly |
+| `focus [minutes]` / `pomo` | Start an in-launcher Focus countdown (silences Hub badge) |
+| `call` / `msg` / `wa <target> [text]` | Direct call, SMS, or WhatsApp chat with live contact lookup |
+| `map <place>` / `maps <place>` | Search Maps |
+| `torch` / `wifi` / `bt` / `dnd` | Toggle flashlight or open quick system settings |
+| `? <query>` / `= <expression>` | Web search or inline calculator (tap `→` to copy) |
+| `/cal` · `/hub` · `/insights` · `/settings` | Open Timeline Calendar, Hub, Insights, or Settings |
 
 ### Privacy & Backup
 - **100% Local & Offline:** No analytics, no ads, no accounts, and no background network activity.
-- **One-Tap Backup & Restore:** Export and import your layout, custom icons, custom labels, theme, tasks, and notes as a `.json` file from Settings.
+- **One-Tap Backup & Restore:** Export and import your layout, scheduled tasks, notes, custom icons, custom labels, and theme settings as `.json` from Settings.
 
 ## Open-Source Asset Credits
 - **Icons:** [Arcticons](https://github.com/Arcticons-Team/Arcticons) (CC BY-SA 4.0), [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT), and [Lucide](https://github.com/lucide-icons/lucide) (ISC).

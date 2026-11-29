@@ -360,6 +360,139 @@ class BundledIconEngine(private val context: Context) {
         return bmp
     }
 
+
+    // Small inline header glyph ("todo", "notes", "calendar") matching the active icon theme style
+    fun renderUiGlyph(
+        kind: String,
+        sizePx: Int,
+        theme: LauncherTheme,
+        iconStyle: BuiltInIconStyle,
+        tintColor: Int
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val w = sizePx.toFloat()
+
+        if (iconStyle == BuiltInIconStyle.MINIMAL_DOTS) {
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = tintColor
+                style = Paint.Style.FILL
+            }
+            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = tintColor
+                style = Paint.Style.STROKE
+                strokeWidth = (w * 0.12f).coerceAtLeast(1.8f)
+            }
+            val cx = w / 2f
+            val cy = w / 2f
+            val r = w * 0.34f
+            when (kind) {
+                "todo" -> {
+                    canvas.drawRoundRect(RectF(cx - r, cy - r, cx + r, cy + r), r * 0.35f, r * 0.35f, stroke)
+                    canvas.drawCircle(cx, cy, r * 0.35f, fill)
+                }
+                "notes" -> {
+                    canvas.drawRoundRect(RectF(cx - r, cy - r, cx + r, cy + r), r * 0.35f, r * 0.35f, fill)
+                }
+                else -> {
+                    canvas.drawCircle(cx, cy, r, stroke)
+                    canvas.drawCircle(cx, cy, r * 0.38f, fill)
+                }
+            }
+            return bmp
+        }
+
+        val resName = if (iconStyle == BuiltInIconStyle.PIXEL_24) "ic_px_$kind" else "ic_lu_$kind"
+        val drawable = loadResDrawable(resName)
+        if (drawable != null) {
+            val raw = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val rawCanvas = Canvas(raw)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+            drawable.draw(rawCanvas)
+            val flags = if (iconStyle == BuiltInIconStyle.PIXEL_24) 0 else (Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val paint = Paint(flags).apply {
+                colorFilter = PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
+            }
+            canvas.drawBitmap(raw, 0f, 0f, paint)
+            raw.recycle()
+            return bmp
+        }
+
+        // Crisp procedural fallback matched to PIXEL_24 vs vector styles
+        if (iconStyle == BuiltInIconStyle.PIXEL_24) {
+            val sprite = when (kind) {
+                "todo" -> intArrayOf(
+                    0x0000, 0x3FFC, 0x2004, 0x2004,
+                    0x2014, 0x2034, 0x2064, 0x26C4,
+                    0x2384, 0x2104, 0x2004, 0x3FFC,
+                    0x0000, 0x0000, 0x0000, 0x0000
+                )
+                "notes" -> intArrayOf(
+                    0x0000, 0x3FF0, 0x2018, 0x200C,
+                    0x27C4, 0x2004, 0x2FE4, 0x2004,
+                    0x2FE4, 0x2004, 0x2784, 0x2004,
+                    0x3FFC, 0x0000, 0x0000, 0x0000
+                )
+                else -> intArrayOf(
+                    0x0000, 0x1818, 0x1818, 0x7FFE,
+                    0x7FFE, 0x4002, 0x4DB2, 0x4DB2,
+                    0x4002, 0x4DB2, 0x4DB2, 0x4002,
+                    0x7FFE, 0x0000, 0x0000, 0x0000
+                )
+            }
+            val cell = w / 16f
+            val pxPaint = Paint().apply {
+                color = tintColor
+                style = Paint.Style.FILL
+                isAntiAlias = false
+            }
+            for (y in 0 until 16) {
+                val mask = sprite[y]
+                if (mask == 0) continue
+                for (x in 0 until 16) {
+                    if ((mask and (1 shl (15 - x))) != 0) {
+                        canvas.drawRect(x * cell, y * cell, (x + 1) * cell + 0.25f, (y + 1) * cell + 0.25f, pxPaint)
+                    }
+                }
+            }
+        } else {
+            val strokeW = (w * 0.11f).coerceAtLeast(1.6f)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = tintColor
+                style = Paint.Style.STROKE
+                strokeWidth = strokeW
+                strokeCap = if (theme.cornerRadiusDp == 0) Paint.Cap.SQUARE else Paint.Cap.ROUND
+                strokeJoin = if (theme.cornerRadiusDp == 0) Paint.Join.MITER else Paint.Join.ROUND
+            }
+            val pad = w * 0.12f
+            val r = if (theme.cornerRadiusDp == 0) 0f else w * 0.14f
+            when (kind) {
+                "todo" -> {
+                    canvas.drawRoundRect(RectF(pad, pad, w - pad, w - pad), r, r, p)
+                    val path = Path().apply {
+                        moveTo(w * 0.28f, w * 0.52f)
+                        lineTo(w * 0.44f, w * 0.67f)
+                        lineTo(w * 0.72f, w * 0.36f)
+                    }
+                    canvas.drawPath(path, p)
+                }
+                "notes" -> {
+                    canvas.drawRoundRect(RectF(pad * 1.2f, pad, w - pad * 1.2f, w - pad), r, r, p)
+                    canvas.drawLine(w * 0.30f, w * 0.38f, w * 0.70f, w * 0.38f, p)
+                    canvas.drawLine(w * 0.30f, w * 0.56f, w * 0.70f, w * 0.56f, p)
+                    canvas.drawLine(w * 0.30f, w * 0.73f, w * 0.56f, w * 0.73f, p)
+                }
+                else -> {
+                    canvas.drawRoundRect(RectF(pad, w * 0.22f, w - pad, w - pad), r, r, p)
+                    canvas.drawLine(pad, w * 0.44f, w - pad, w * 0.44f, p)
+                    canvas.drawLine(w * 0.34f, w * 0.10f, w * 0.34f, w * 0.28f, p)
+                    canvas.drawLine(w * 0.66f, w * 0.10f, w * 0.66f, w * 0.28f, p)
+                }
+            }
+        }
+        return bmp
+    }
+
     private fun absHash(s: String): Int = s.hashCode() and 0x7fffffff
 
     private fun blendColor(c1: Int, c2: Int, ratio: Float): Int {

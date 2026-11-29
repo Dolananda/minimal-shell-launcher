@@ -8,7 +8,13 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-data class TaskItem(val id: Long, val text: String, val done: Boolean = false)
+data class TaskItem(
+    val id: Long,
+    val text: String,
+    val done: Boolean = false,
+    val scheduledAt: Long? = null,
+    val allDay: Boolean = false
+)
 data class NoteItem(val id: Long, val text: String)
 
 object IconFrameModes {
@@ -214,11 +220,16 @@ class Storage(context: Context) {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
+                val sched = if (obj.has("scheduledAt") && !obj.isNull("scheduledAt")) {
+                    obj.optLong("scheduledAt", 0L).takeIf { it > 0L }
+                } else null
                 out.add(
                     TaskItem(
                         id = obj.getLong("id"),
                         text = obj.getString("text"),
-                        done = obj.optBoolean("done", false)
+                        done = obj.optBoolean("done", false),
+                        scheduledAt = sched,
+                        allDay = obj.optBoolean("allDay", false)
                     )
                 )
             }
@@ -233,14 +244,31 @@ class Storage(context: Context) {
                 put("id", it.id)
                 put("text", it.text)
                 put("done", it.done)
+                if (it.scheduledAt != null) put("scheduledAt", it.scheduledAt)
+                if (it.allDay) put("allDay", true)
             })
         }
         prefs.edit().putString("tasks_json", arr.toString()).apply()
     }
 
-    fun addTask(text: String) {
+    fun addTask(text: String, scheduledAt: Long? = null, allDay: Boolean = false): TaskItem {
         val list = getTasks()
-        list.add(0, TaskItem(System.currentTimeMillis(), text.trim(), false))
+        val item = TaskItem(
+            id = System.currentTimeMillis(),
+            text = text.trim(),
+            done = false,
+            scheduledAt = scheduledAt,
+            allDay = allDay
+        )
+        list.add(0, item)
+        saveTasks(list)
+        return item
+    }
+
+    fun updateTaskSchedule(id: Long, scheduledAt: Long?, allDay: Boolean) {
+        val list = getTasks().map {
+            if (it.id == id) it.copy(scheduledAt = scheduledAt, allDay = allDay) else it
+        }
         saveTasks(list)
     }
 

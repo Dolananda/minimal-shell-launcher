@@ -36,6 +36,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
@@ -97,12 +98,18 @@ class MainActivity : Activity() {
     private var isRearrangingHome = false
     private var homeTouchBlockedByStrip = false
 
+    // Timeline event reminder & Hub card swipe state
+    private val notifiedEventIds = mutableSetOf<Long>()
+    private var isSwipingHubCard = false
+
     // Drawer pull-down-at-top & A-Z scrubber state
     private var drawerDownX = 0f
     private var drawerDownY = 0f
     private var drawerWasAtTop = false
     private var drawerPullTriggered = false
     private var lastScrubbedLetter: String? = null
+    private var lastScrubbedIndex = -1
+    private val azLetterViews = mutableListOf<TextView>()
 
     // Settings scroll position preservation
     private val settingsRowScrollMap = mutableMapOf<String, HorizontalScrollView>()
@@ -136,6 +143,7 @@ class MainActivity : Activity() {
     private lateinit var homeLayer: LinearLayout
     private lateinit var drawerLayer: LinearLayout
     private lateinit var hubLayer: LinearLayout
+    private lateinit var timelineView: TimelineView
     private lateinit var insightsView: InsightsView
     private lateinit var settingsLayer: ScrollView
     private lateinit var themedSheetOverlay: ThemedSheetOverlay
@@ -193,7 +201,12 @@ class MainActivity : Activity() {
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_TIME_TICK, Intent.ACTION_BATTERY_CHANGED -> updateClockAndMeta()
+                Intent.ACTION_TIME_TICK -> {
+                    updateClockAndMeta()
+                    renderGlance()
+                    if (timelineView.visibility == View.VISIBLE) renderTimeline()
+                }
+                Intent.ACTION_BATTERY_CHANGED -> updateClockAndMeta()
                 Intent.ACTION_USER_PRESENT -> {
                     storage.incrementUnlocks()
                     updateClockAndMeta()
@@ -294,7 +307,10 @@ class MainActivity : Activity() {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!themedSheetOverlay.isVisible() &&
             keypadOverlay.visibility != View.VISIBLE &&
-            (hubLayer.visibility == View.VISIBLE || insightsView.visibility == View.VISIBLE)
+            !isSwipingHubCard &&
+            (hubLayer.visibility == View.VISIBLE ||
+                insightsView.visibility == View.VISIBLE ||
+                timelineView.visibility == View.VISIBLE)
         ) {
             if (overlayBackSwipeDetector.onTouchEvent(ev)) {
                 val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
@@ -330,6 +346,7 @@ class MainActivity : Activity() {
         renderEssentials()
         startFocusTickerIfNeeded()
         if (hubLayer.visibility == View.VISIBLE) renderHubContent()
+        if (timelineView.visibility == View.VISIBLE) renderTimeline()
         if (insightsView.visibility == View.VISIBLE) loadInsights(activeInsightsRange)
         if (settingsLayer.visibility == View.VISIBLE) refreshInstalledIconPacks()
     }
@@ -460,6 +477,7 @@ class MainActivity : Activity() {
             keypadOverlay.visibility == View.VISIBLE -> keypadOverlay.dismiss(countAsAvoided = true)
             themedSheetOverlay.isVisible() -> themedSheetOverlay.dismiss()
             isRearrangingHome -> setRearrangeMode(false)
+            timelineView.visibility == View.VISIBLE -> showHome()
             insightsView.visibility == View.VISIBLE -> showHome()
             settingsLayer.visibility == View.VISIBLE -> showHome()
             drawerLayer.visibility == View.VISIBLE -> showHome()
@@ -477,6 +495,7 @@ class MainActivity : Activity() {
     private fun isHomeVisible(): Boolean =
         drawerLayer.visibility != View.VISIBLE &&
             hubLayer.visibility != View.VISIBLE &&
+            timelineView.visibility != View.VISIBLE &&
             insightsView.visibility != View.VISIBLE &&
             settingsLayer.visibility != View.VISIBLE &&
             !themedSheetOverlay.isVisible() &&
@@ -589,6 +608,17 @@ class MainActivity : Activity() {
         buildHomeLayer()
         buildDrawerLayer()
         buildHubLayer()
+        timelineView = TimelineView(
+            context = this,
+            onClose = { showHome() },
+            onAddEvent = { dayStart -> showAddTimelineEventSheet(dayStart) },
+            onToggleTask = { task ->
+                storage.toggleTask(task.id)
+                renderTimeline()
+                renderGlance()
+            },
+            onLongPressTask = { task -> showTaskOptionsSheet(task) }
+        )
         insightsView = InsightsView(
             context = this,
             onClose = { showHome() },
@@ -610,6 +640,7 @@ class MainActivity : Activity() {
         rootFrame.addView(homeLayer, match)
         rootFrame.addView(drawerLayer, match)
         rootFrame.addView(hubLayer, match)
+        rootFrame.addView(timelineView, match)
         rootFrame.addView(insightsView, match)
         rootFrame.addView(settingsLayer, match)
         rootFrame.addView(themedSheetOverlay, match)
@@ -659,6 +690,7 @@ class MainActivity : Activity() {
             dp(20) + insetRightPx,
             dp(16) + insetBottomPx
         )
+        timelineView.setSystemInsets(insetLeftPx, insetTopPx, insetRightPx, insetBottomPx)
         insightsView.setSystemInsets(insetLeftPx, insetTopPx, insetRightPx, insetBottomPx)
         settingsContent.setPadding(
             dp(20) + insetLeftPx,
@@ -696,7 +728,7 @@ class MainActivity : Activity() {
         metaText = TextView(this).apply {
             textSize = 13f
             setPadding(dp(2), dp(2), 0, dp(6))
-            setOnClickListener { openSettings() }
+            setOnClickListener { openTimeline() }
         }
 
         focusPill = TextView(this).apply {
@@ -994,7 +1026,7 @@ class MainActivity : Activity() {
             elevation = dp(6).toFloat()
         }
         drawerBodyFrame.addView(azBubble, FrameLayout.LayoutParams(
-            dp(54), dp(54), Gravity.END or Gravity.CENTER_VERTICAL
+            dp(54), dp(54), Gravity.END or Gravity.TOP
         ).apply { rightMargin = dp(38) })
 
         drawerLayer.addView(drawerBodyFrame)
@@ -1055,35 +1087,50 @@ class MainActivity : Activity() {
         hubClearBtn = TextView(this).apply {
             text = "Clear"
             textSize = 13f
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(10), dp(6), dp(4), dp(6))
             setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 NotificationHubService.clearAll(storage.getMutedHubPackages())
             }
         }
 
-        hubCloseBtn = TextView(this).apply {
-            text = "✕"
-            textSize = 18f
-            setPadding(dp(12), dp(6), dp(4), dp(6))
-            setOnClickListener { showHome() }
-        }
-
         topRow.addView(hubTitle)
         topRow.addView(hubClearBtn)
-        topRow.addView(hubCloseBtn)
         hubLayer.addView(topRow)
 
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
+            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
         }
         hubListContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
         scroll.addView(hubListContainer)
         hubLayer.addView(scroll)
+
+        // Bottom-centered close button for effortless one-handed thumb reach
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        hubCloseBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 19f
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                showHome()
+            }
+        }
+        bottomBar.addView(hubCloseBtn, LinearLayout.LayoutParams(dp(52), dp(52)))
+        hubLayer.addView(bottomBar)
     }
 
     private fun buildSettingsLayer() {
@@ -1181,8 +1228,9 @@ class MainActivity : Activity() {
         hubTitle.setTextColor(activeTheme.textSecondary)
         hubTitle.typeface = currentMonoFont()
         hubClearBtn.setTextColor(activeTheme.accent)
-        hubClearBtn.typeface = currentUiFont()
+        hubClearBtn.typeface = currentMonoBoldFont()
         hubCloseBtn.setTextColor(activeTheme.textPrimary)
+        hubCloseBtn.background = themeCardDrawable(activeTheme, radiusDp = if (activeTheme.cornerRadiusDp == 0) 0 else 26)
 
         rearrangeBanner.background = roundedDrawable(
             activeTheme.surface, activeTheme.accent, minOf(radius, 12), 1
@@ -1234,6 +1282,7 @@ class MainActivity : Activity() {
         val torchLabel = if (torchOn) "● Torch" else "Torch"
         val chips = listOf(
             "All Apps" to { openDrawer() },
+            "Timeline" to { openTimeline() },
             "Hub" to { openHub() },
             "- To-Do" to { prefillCommand("- ") },
             "# Note" to { prefillCommand("# ") },
@@ -1337,85 +1386,239 @@ class MainActivity : Activity() {
         focusPill.visibility = View.VISIBLE
     }
 
-    private fun renderGlance() {
-        glanceContainer.removeAllViews()
-        val allTasks = storage.getTasks()
-        val sortedTasks = allTasks.sortedBy { it.done }
-        val doneCount = allTasks.count { it.done }
-        val notes = storage.getNotes()
-        if (sortedTasks.isEmpty() && notes.isEmpty()) return
-
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedDrawable(
-                activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 14), 1
-            )
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+    private fun makeCardHeader(
+        glyphKind: String,
+        title: String,
+        trailingAction: Pair<String, () -> Unit>? = null
+    ): LinearLayout {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
         }
-
-        sortedTasks.take(5).forEach { task ->
-            val row = TextView(this).apply {
-                text = (if (task.done) "☑  " else "☐  ") + task.text
-                textSize = 14f
-                typeface = currentUiFont()
-                setTextColor(if (task.done) activeTheme.textSecondary else activeTheme.textPrimary)
-                if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
-                setPadding(0, dp(5), 0, dp(5))
-                setOnClickListener {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    storage.toggleTask(task.id)
-                    renderGlance()
-                }
-                setOnLongClickListener {
-                    storage.deleteTask(task.id)
-                    renderGlance()
-                    Toast.makeText(this@MainActivity, "Task removed", Toast.LENGTH_SHORT).show()
-                    true
-                }
-            }
-            card.addView(row)
+        val style = IconStyles.resolve(storage.iconStyle, activeTheme)
+        val glyphBmp = bundledIconEngine.renderUiGlyph(
+            kind = glyphKind,
+            sizePx = dp(14).coerceAtLeast(14),
+            theme = activeTheme,
+            iconStyle = style,
+            tintColor = activeTheme.accent
+        )
+        val iv = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(glyphBmp)
         }
+        header.addView(iv, LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(7) })
 
-        notes.take(3).forEach { note ->
-            val row = TextView(this).apply {
-                text = "#  ${note.text}"
-                textSize = 13f
-                typeface = currentUiFont()
-                setTextColor(activeTheme.textSecondary)
-                setPadding(0, dp(5), 0, dp(5))
-                setOnLongClickListener {
-                    storage.deleteNote(note.id)
-                    renderGlance()
-                    Toast.makeText(this@MainActivity, "Note removed", Toast.LENGTH_SHORT).show()
-                    true
-                }
-            }
-            card.addView(row)
-        }
+        header.addView(TextView(this).apply {
+            text = title
+            textSize = 10.5f
+            letterSpacing = 0.14f
+            typeface = currentMonoBoldFont()
+            setTextColor(activeTheme.textSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
 
-        if (doneCount > 0) {
-            val clearDone = TextView(this).apply {
-                text = "Clear done ($doneCount)"
-                textSize = 11.5f
+        if (trailingAction != null) {
+            header.addView(TextView(this).apply {
+                text = trailingAction.first
+                textSize = 11f
                 typeface = currentMonoBoldFont()
                 setTextColor(activeTheme.accent)
-                gravity = Gravity.END
-                setPadding(dp(8), dp(6), 0, dp(2))
+                setPadding(dp(8), dp(2), 0, dp(2))
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    trailingAction.second()
+                }
+            })
+        }
+        return header
+    }
+
+    private fun renderGlance() {
+        glanceContainer.removeAllViews()
+        val now = System.currentTimeMillis()
+        val use24h = storage.clock24h
+        val allTasks = storage.getTasks()
+        val notes = storage.getNotes()
+        val radius = minOf(activeTheme.cornerRadiusDp, 14)
+
+        // 1. Home Upcoming / Due Timeline Event Reminder Card
+        val upcomingEvent = allTasks
+            .filter { !it.done && !it.allDay && it.scheduledAt != null }
+            .filter {
+                val diff = it.scheduledAt!! - now
+                // Show if due within last 20 min, or coming up today / within next 12 hours
+                diff >= -20 * 60_000L && (ScheduleParser.isSameDay(it.scheduledAt, now) || diff <= 12 * 3_600_000L)
+            }
+            .minByOrNull { it.scheduledAt!! }
+
+        if (upcomingEvent != null && upcomingEvent.scheduledAt != null) {
+            val sched = upcomingEvent.scheduledAt
+            val diffMin = ((sched - now) / 60_000L).toInt()
+            val isDueNow = diffMin in -20..15
+
+            if (diffMin in -2..0 && notifiedEventIds.add(upcomingEvent.id)) {
+                rootFrame.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            }
+
+            val eventCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = themeCardDrawable(activeTheme, radiusDp = radius, selected = isDueNow)
+                setPadding(dp(14), dp(10), dp(12), dp(10))
+                setOnClickListener { openTimeline() }
+            }
+
+            val badgeText = if (isDueNow) {
+                "NOW  ·  ${ScheduleParser.formatTimeOnly(sched, use24h)}"
+            } else {
+                "UP NEXT  ·  ${ScheduleParser.formatShortBadge(sched, false, use24h, now)}"
+            }
+            val countdown = ScheduleParser.formatCountdown(sched, now)
+            eventCard.addView(makeCardHeader("calendar", badgeText, countdown to { openTimeline() }))
+
+            val bodyRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            bodyRow.addView(TextView(this).apply {
+                text = upcomingEvent.text
+                textSize = 14.5f
+                typeface = currentBoldFont()
+                setTextColor(activeTheme.textPrimary)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            bodyRow.addView(TextView(this).apply {
+                text = "✓"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                typeface = currentMonoBoldFont()
+                setTextColor(if (isDueNow) activeTheme.accentText else activeTheme.accent)
+                background = if (isDueNow) {
+                    themeAccentDrawable(activeTheme, minOf(radius, 8))
+                } else {
+                    themeCardDrawable(activeTheme, minOf(radius, 8))
+                }
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    storage.toggleTask(upcomingEvent.id)
+                    renderGlance()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(10)
+            })
+
+            eventCard.addView(bodyRow)
+            glanceContainer.addView(eventCard, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) })
+        }
+
+        // 2. Dedicated TO-DO Card (separated from Notes, with theme-matched header icon)
+        if (allTasks.isNotEmpty()) {
+            val sortedTasks = allTasks.sortedWith(
+                compareBy<TaskItem> { it.done }
+                    .thenBy { it.scheduledAt ?: Long.MAX_VALUE }
+            )
+            val doneCount = allTasks.count { it.done }
+
+            val todoCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedDrawable(activeTheme.surface, activeTheme.border, radius, 1)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+            }
+
+            val trailing = if (doneCount > 0) {
+                "Clear done ($doneCount)" to {
                     storage.saveTasks(storage.getTasks().filterNot { it.done })
                     renderGlance()
                 }
+            } else null
+
+            todoCard.addView(makeCardHeader("todo", "TO-DO", trailing))
+
+            sortedTasks.take(5).forEach { task ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(5), 0, dp(5))
+                    setOnClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        storage.toggleTask(task.id)
+                        renderGlance()
+                    }
+                    setOnLongClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        showTaskOptionsSheet(task)
+                        true
+                    }
+                }
+
+                row.addView(TextView(this).apply {
+                    text = (if (task.done) "☑  " else "☐  ") + task.text
+                    textSize = 14f
+                    typeface = currentUiFont()
+                    setTextColor(if (task.done) activeTheme.textSecondary else activeTheme.textPrimary)
+                    if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+
+                val sched = task.scheduledAt
+                if (sched != null) {
+                    row.addView(TextView(this).apply {
+                        text = ScheduleParser.formatShortBadge(sched, task.allDay, use24h, now)
+                        textSize = 11f
+                        typeface = currentMonoFont()
+                        setTextColor(if (task.done) activeTheme.textSecondary else activeTheme.accent)
+                        setPadding(dp(8), 0, 0, 0)
+                        setOnClickListener { openTimeline() }
+                    })
+                }
+                todoCard.addView(row)
             }
-            card.addView(clearDone, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.END })
+
+            glanceContainer.addView(todoCard, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) })
         }
 
-        val lp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(12) }
-        glanceContainer.addView(card, lp)
+        // 3. Dedicated NOTES Card (separated from To-Do, with theme-matched header icon)
+        if (notes.isNotEmpty()) {
+            val notesCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedDrawable(activeTheme.surface, activeTheme.border, radius, 1)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+            }
+
+            notesCard.addView(makeCardHeader("notes", "NOTES"))
+
+            notes.take(4).forEach { note ->
+                val row = TextView(this).apply {
+                    text = note.text
+                    textSize = 13.5f
+                    typeface = currentUiFont()
+                    setTextColor(activeTheme.textPrimary)
+                    setPadding(0, dp(4), 0, dp(4))
+                    setOnLongClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        storage.deleteNote(note.id)
+                        renderGlance()
+                        Toast.makeText(this@MainActivity, "Note removed", Toast.LENGTH_SHORT).show()
+                        true
+                    }
+                }
+                notesCard.addView(row)
+            }
+
+            glanceContainer.addView(notesCard, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) })
+        }
     }
 
     private fun setRearrangeMode(enabled: Boolean) {
@@ -1515,7 +1718,7 @@ class MainActivity : Activity() {
             }
         }
 
-        val hint = CommandEngine.previewHint(raw)
+        val hint = CommandEngine.previewHint(raw, storage.clock24h)
         if (hint != null) {
             val isIncomplete = parsed is CommandAction.IncompleteCommand
             val tv = TextView(this).apply {
@@ -1625,10 +1828,23 @@ class MainActivity : Activity() {
 
         when (val action = CommandEngine.parse(raw)) {
             is CommandAction.AddTask -> {
-                storage.addTask(action.text)
+                val parsedSched = ScheduleParser.parse(action.text)
+                storage.addTask(
+                    text = parsedSched.cleanText,
+                    scheduledAt = parsedSched.scheduledAtMillis,
+                    allDay = parsedSched.allDay
+                )
                 commandInput.setText("")
                 hideKeyboard()
                 renderGlance()
+                if (parsedSched.scheduledAtMillis != null) {
+                    val whenStr = ScheduleParser.formatPreviewLabel(
+                        parsedSched.scheduledAtMillis,
+                        parsedSched.allDay,
+                        storage.clock24h
+                    )
+                    Toast.makeText(this, "Scheduled for $whenStr", Toast.LENGTH_SHORT).show()
+                }
             }
             is CommandAction.AddNote -> {
                 storage.addNote(action.text)
@@ -1728,6 +1944,11 @@ class MainActivity : Activity() {
                 commandInput.setText("")
                 hideKeyboard()
                 openHub()
+            }
+            is CommandAction.OpenCalendar -> {
+                commandInput.setText("")
+                hideKeyboard()
+                openTimeline()
             }
             is CommandAction.OpenInsights -> {
                 commandInput.setText("")
@@ -2042,6 +2263,9 @@ class MainActivity : Activity() {
 
     private fun renderAzStrip() {
         azStrip.removeAllViews()
+        azLetterViews.clear()
+        lastScrubbedLetter = null
+        lastScrubbedIndex = -1
         val letters = ('A'..'Z').map { it.toString() }
         letters.forEach { letter ->
             val tv = TextView(this).apply {
@@ -2050,21 +2274,27 @@ class MainActivity : Activity() {
                 typeface = currentMonoFont()
                 gravity = Gravity.CENTER
                 setTextColor(activeTheme.textSecondary)
+                isClickable = false
+                isFocusable = false
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
                 )
-                setOnClickListener { jumpToLetter(letter) }
             }
+            azLetterViews.add(tv)
             azStrip.addView(tv)
         }
         azStrip.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    val idx = ((event.y / v.height.coerceAtLeast(1)) * letters.size)
+                    val h = v.height.coerceAtLeast(1)
+                    val idx = ((event.y / h) * letters.size)
                         .toInt()
                         .coerceIn(0, letters.lastIndex)
                     val letter = letters[idx]
-                    if (letter != lastScrubbedLetter) {
+                    positionAzBubble(event.y, h)
+                    if (idx != lastScrubbedIndex) {
+                        highlightAzLetter(idx)
+                        lastScrubbedIndex = idx
                         lastScrubbedLetter = letter
                         v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         jumpToLetter(letter)
@@ -2073,6 +2303,8 @@ class MainActivity : Activity() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    highlightAzLetter(-1)
+                    lastScrubbedIndex = -1
                     lastScrubbedLetter = null
                     hideAzBubble()
                     true
@@ -2080,6 +2312,27 @@ class MainActivity : Activity() {
                 else -> false
             }
         }
+    }
+
+    private fun highlightAzLetter(activeIdx: Int) {
+        if (lastScrubbedIndex in azLetterViews.indices && lastScrubbedIndex != activeIdx) {
+            val prev = azLetterViews[lastScrubbedIndex]
+            prev.setTextColor(activeTheme.textSecondary)
+            prev.typeface = currentMonoFont()
+            prev.textSize = 10f
+        }
+        if (activeIdx in azLetterViews.indices) {
+            val cur = azLetterViews[activeIdx]
+            cur.setTextColor(activeTheme.accent)
+            cur.typeface = currentMonoBoldFont()
+            cur.textSize = 12f
+        }
+    }
+
+    private fun positionAzBubble(touchY: Float, stripHeight: Int) {
+        val bubbleH = if (azBubble.height > 0) azBubble.height else dp(54)
+        val maxY = (stripHeight - bubbleH).coerceAtLeast(0).toFloat()
+        azBubble.translationY = (touchY - bubbleH / 2f).coerceIn(0f, maxY)
     }
 
     private fun showAzBubble(letter: String) {
@@ -2095,7 +2348,7 @@ class MainActivity : Activity() {
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(90L)
+            .setDuration(80L)
             .start()
     }
 
@@ -2103,7 +2356,9 @@ class MainActivity : Activity() {
         azBubble.animate().cancel()
         azBubble.animate()
             .alpha(0f)
-            .setDuration(140L)
+            .scaleX(0.85f)
+            .scaleY(0.85f)
+            .setDuration(130L)
             .withEndAction { azBubble.visibility = View.GONE }
             .start()
     }
@@ -2165,13 +2420,21 @@ class MainActivity : Activity() {
         hubClearBtn.visibility = if (entries.isNotEmpty()) View.VISIBLE else View.GONE
 
         if (entries.isEmpty()) {
-            hubListContainer.addView(TextView(this).apply {
-                text = "All clear. Swipe left to return home."
-                textSize = 15f
+            val emptyBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            }
+            emptyBox.addView(TextView(this).apply {
+                text = "All clear"
+                textSize = 16f
                 typeface = currentUiFont()
+                gravity = Gravity.CENTER
                 setTextColor(activeTheme.textSecondary)
-                setPadding(dp(2), dp(24), dp(2), dp(12))
             })
+            hubListContainer.addView(emptyBox)
             return
         }
 
@@ -2191,10 +2454,12 @@ class MainActivity : Activity() {
                     }
                 }
                 setOnLongClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     showHubEntryOptions(entry)
                     true
                 }
             }
+            attachSwipeRightToDismiss(card, entry)
 
             val relTime = DateUtils.getRelativeTimeSpanString(
                 entry.postTime,
@@ -2238,6 +2503,179 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = dp(10) }
             hubListContainer.addView(card, lp)
         }
+    }
+
+    private fun attachSwipeRightToDismiss(card: View, entry: NotificationEntry) {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downRawX = 0f
+        var downRawY = 0f
+        var swipingRight = false
+
+        card.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    swipingRight = false
+                    isSwipingHubCard = false
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!swipingRight && dx > slop && dx > abs(dy) * 1.25f) {
+                        swipingRight = true
+                        isSwipingHubCard = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        v.isPressed = false
+                    }
+                    if (swipingRight) {
+                        val clamped = dx.coerceAtLeast(0f)
+                        v.translationX = clamped
+                        val w = v.width.coerceAtLeast(dp(240)).toFloat()
+                        v.alpha = (1f - clamped / (w * 0.9f)).coerceIn(0.15f, 1f)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (swipingRight) {
+                        val dx = v.translationX
+                        val w = v.width.coerceAtLeast(dp(240)).toFloat()
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        swipingRight = false
+                        isSwipingHubCard = false
+
+                        if (ev.actionMasked == MotionEvent.ACTION_UP && dx > w * 0.30f) {
+                            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            v.animate()
+                                .translationX(w)
+                                .alpha(0f)
+                                .setDuration(140L)
+                                .setInterpolator(AccelerateInterpolator())
+                                .withEndAction {
+                                    NotificationHubService.dismiss(entry.key)
+                                }
+                                .start()
+                        } else {
+                            v.animate()
+                                .translationX(0f)
+                                .alpha(1f)
+                                .setDuration(150L)
+                                .setInterpolator(DecelerateInterpolator())
+                                .start()
+                        }
+                        true
+                    } else {
+                        isSwipingHubCard = false
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun openTimeline() {
+        hideKeyboard()
+        if (isRearrangingHome) setRearrangeMode(false)
+        themedSheetOverlay.dismissImmediate()
+        timelineView.resetToToday()
+        renderTimeline()
+        showOverlayLayer(timelineView, fromOffsetX = 0f, fromOffsetY = dp(18).toFloat())
+    }
+
+    private fun renderTimeline() {
+        timelineView.render(
+            tasks = storage.getTasks(),
+            theme = activeTheme,
+            fontOverride = storage.fontOverride,
+            use24h = storage.clock24h
+        )
+    }
+
+    private fun showAddTimelineEventSheet(selectedDayStartMillis: Long) {
+        themedSheetOverlay.showTextInputSheet(
+            title = "Add to Timeline",
+            initialText = "",
+            hint = "e.g. Be at that place by 10am",
+            theme = activeTheme,
+            fontOverride = storage.fontOverride,
+            onSave = { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) return@showTextInputSheet
+                val now = System.currentTimeMillis()
+                val anchorNow = if (ScheduleParser.isSameDay(selectedDayStartMillis, now)) {
+                    now
+                } else {
+                    selectedDayStartMillis + 6 * 3_600_000L
+                }
+                val parsed = ScheduleParser.parse(trimmed, anchorNow)
+                val sched = parsed.scheduledAtMillis ?: (selectedDayStartMillis + 9 * 3_600_000L)
+                val allDay = if (parsed.scheduledAtMillis == null) true else parsed.allDay
+                storage.addTask(parsed.cleanText, sched, allDay)
+                renderGlance()
+                if (timelineView.visibility == View.VISIBLE) renderTimeline()
+                val whenStr = ScheduleParser.formatPreviewLabel(sched, allDay, storage.clock24h)
+                Toast.makeText(this, "Scheduled for $whenStr", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    private fun showTaskOptionsSheet(task: TaskItem) {
+        val actions = mutableListOf<SheetAction>()
+        actions.add(
+            SheetAction(if (task.scheduledAt != null) "Reschedule time" else "Add to Timeline", accent = true) {
+                themedSheetOverlay.showTextInputSheet(
+                    title = "Schedule "${task.text}"",
+                    initialText = "",
+                    hint = "e.g. 10am, tomorrow 7:30pm, in 30m",
+                    theme = activeTheme,
+                    fontOverride = storage.fontOverride,
+                    onSave = { timeInput ->
+                        val parsed = ScheduleParser.parse(timeInput)
+                        if (parsed.scheduledAtMillis != null) {
+                            storage.updateTaskSchedule(task.id, parsed.scheduledAtMillis, parsed.allDay)
+                            renderGlance()
+                            if (timelineView.visibility == View.VISIBLE) renderTimeline()
+                            val whenStr = ScheduleParser.formatPreviewLabel(
+                                parsed.scheduledAtMillis,
+                                parsed.allDay,
+                                storage.clock24h
+                            )
+                            Toast.makeText(this, "Scheduled for $whenStr", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "Could not recognize time — try e.g. 10am or 14:30", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
+            }
+        )
+        if (task.scheduledAt != null) {
+            actions.add(SheetAction("Remove from Timeline") {
+                storage.updateTaskSchedule(task.id, null, false)
+                renderGlance()
+                if (timelineView.visibility == View.VISIBLE) renderTimeline()
+            })
+        }
+        actions.add(SheetAction("Delete task") {
+            storage.deleteTask(task.id)
+            renderGlance()
+            if (timelineView.visibility == View.VISIBLE) renderTimeline()
+            Toast.makeText(this, "Task removed", Toast.LENGTH_SHORT).show()
+        })
+
+        val sub = task.scheduledAt?.let {
+            ScheduleParser.formatPreviewLabel(it, task.allDay, storage.clock24h)
+        }
+        themedSheetOverlay.showActionSheet(
+            title = task.text,
+            subtitle = sub,
+            actions = actions,
+            theme = activeTheme,
+            fontOverride = storage.fontOverride
+        )
     }
 
     private fun showHubEntryOptions(entry: NotificationEntry) {
@@ -2674,7 +3112,7 @@ class MainActivity : Activity() {
     }
 
     private fun showOverlayLayer(target: View, fromOffsetX: Float, fromOffsetY: Float) {
-        val overlays = listOf(drawerLayer, hubLayer, insightsView, settingsLayer)
+        val overlays = listOf(drawerLayer, hubLayer, timelineView, insightsView, settingsLayer)
         overlays.forEach { v ->
             v.animate().cancel()
             if (v !== target) {
@@ -2746,6 +3184,7 @@ class MainActivity : Activity() {
         themedSheetOverlay.dismissImmediate()
         hideOverlayLayer(drawerLayer)
         hideOverlayLayer(hubLayer)
+        hideOverlayLayer(timelineView)
         hideOverlayLayer(insightsView)
         hideOverlayLayer(settingsLayer)
         keypadOverlay.dismiss(countAsAvoided = false)
@@ -3148,7 +3587,8 @@ class MainActivity : Activity() {
                 wifi / bt / dnd  → Quick system settings
                 ? query          → Web Search
                 = 245 * 18       → Calc (tap → to copy)
-                /hub · /insights → Notification Hub / Insights
+                /cal · /hub      → Timeline Calendar / Hub
+                /insights        → Screen Time Insights
             """.trimIndent()
             textSize = 12f
             typeface = currentMonoFont()

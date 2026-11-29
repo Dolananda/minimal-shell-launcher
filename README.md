@@ -5,7 +5,7 @@ A lightweight, fast, distraction-free Android launcher built with pure Kotlin an
 ## Features
 
 ### Minimal Home Screen
-- **Clean Header:** Displays the current time (12h/24h, tap for alarms), date (tap for Timeline Calendar), battery percentage, and notification alert badge.
+- **Clean Header & Immersive Mode:** Displays the current time (12h/24h, tap for alarms), date (tap for Timeline Calendar), battery percentage, and notification alert badge—with an optional **Hide top status bar** toggle in Settings.
 - **Upcoming Event Banner:** Automatically highlights your next scheduled event on Home with a live countdown (`NOW` / `in 20m`) and one-tap completion.
 - **Separated To-Do & Notes Cards:** Distinct **TO-DO** and **NOTES** cards on Home, each featuring a theme-matched header icon, smart task sorting (active above completed), inline scheduled time badges, and one-tap **Clear done**.
 - **Drag-to-Rearrange Icon Grid:** Clean 3- or 4-column Home icon grid. Long-press any app for themed bottom sheets to **Rearrange Apps** (live drag-and-drop across rows), **Change Icon**, rename, unpin, hide, or open App Info.
@@ -25,6 +25,7 @@ A lightweight, fast, distraction-free Android launcher built with pure Kotlin an
 - **One-Handed Hub UX:** Swipe right from Home to read incoming alerts as plain text; **swipe right on any notification card** to dismiss it, tap the **bottom-centered `✕`** to clear all notifications (automatically hidden when empty), long-press to mute noisy apps, or swipe left to return Home.
 - **App Drawer & A–Z Bubble Scrubber:** Swipe up from Home for the A–Z drawer; slide along the right-side alphabet bar with a floating letter bubble and haptic ticks, or pull down at the top to jump into search.
 - **Swipe Down:** Expand Android's notification shade and quick settings from anywhere on Home.
+- **Double-Tap Empty Space:** Double-tap any empty area on Home to jump straight into the command bar and open the keyboard.
 
 ### Visual Insights (`TODAY · WEEK · MONTH · YEAR`)
 Open from Settings (`⋯ → Insights`) or `/insights`:

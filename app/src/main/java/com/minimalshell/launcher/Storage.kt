@@ -74,6 +74,14 @@ class Storage(context: Context) {
         get() = prefs.getBoolean("clock_24h", true)
         set(value) = prefs.edit().putBoolean("clock_24h", value).apply()
 
+    var hideStatusBar: Boolean
+        get() = prefs.getBoolean("hide_status_bar", false)
+        set(value) = prefs.edit().putBoolean("hide_status_bar", value).apply()
+
+    var doubleTapCommandEnabled: Boolean
+        get() = prefs.getBoolean("double_tap_command", true)
+        set(value) = prefs.edit().putBoolean("double_tap_command", value).apply()
+
     var homeGridColumns: Int
         get() = prefs.getInt("home_grid_columns", 4).coerceIn(3, 4)
         set(value) = prefs.edit().putInt("home_grid_columns", value.coerceIn(3, 4)).apply()
@@ -406,6 +414,8 @@ class Storage(context: Context) {
             put("icon_shape", iconShape)
             put("ext_icon_frame", externalIconFrame)
             put("clock_24h", clock24h)
+            put("hide_status_bar", hideStatusBar)
+            put("double_tap_command", doubleTapCommandEnabled)
             put("home_grid_columns", homeGridColumns)
             put("friction_enabled", frictionEnabled)
             put("direct_call_enabled", directCallEnabled)
@@ -433,6 +443,8 @@ class Storage(context: Context) {
         if (obj.has("icon_shape")) editor.putString("icon_shape", obj.getString("icon_shape"))
         if (obj.has("ext_icon_frame")) editor.putString("ext_icon_frame", obj.getString("ext_icon_frame"))
         if (obj.has("clock_24h")) editor.putBoolean("clock_24h", obj.getBoolean("clock_24h"))
+        if (obj.has("hide_status_bar")) editor.putBoolean("hide_status_bar", obj.getBoolean("hide_status_bar"))
+        if (obj.has("double_tap_command")) editor.putBoolean("double_tap_command", obj.getBoolean("double_tap_command"))
         if (obj.has("home_grid_columns")) editor.putInt("home_grid_columns", obj.getInt("home_grid_columns"))
         if (obj.has("friction_enabled")) editor.putBoolean("friction_enabled", obj.getBoolean("friction_enabled"))
         if (obj.has("direct_call_enabled")) editor.putBoolean("direct_call_enabled", obj.getBoolean("direct_call_enabled"))

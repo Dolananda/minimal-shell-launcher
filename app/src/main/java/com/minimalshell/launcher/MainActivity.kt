@@ -39,6 +39,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
@@ -256,6 +257,15 @@ class MainActivity : Activity() {
                 }
                 return false
             }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!storage.doubleTapCommandEnabled || !isHomeVisible() || isRearrangingHome) {
+                    return false
+                }
+                if (isOnInteractiveHomeTarget(e)) return false
+                focusCommandBar()
+                return true
+            }
         })
 
         // Swipe left anywhere in Notification Hub or Insights to return to Home
@@ -303,6 +313,44 @@ class MainActivity : Activity() {
         return x >= loc[0] && x <= loc[0] + view.width && y >= loc[1] && y <= loc[1] + view.height
     }
 
+    private fun isOnInteractiveHomeTarget(ev: MotionEvent): Boolean {
+        val interactive = listOf(
+            clockText,
+            metaText,
+            focusPill,
+            hubBadgeBtn,
+            settingsIconBtn,
+            previewContainer,
+            chipScroll,
+            commandBarContainer
+        )
+        if (interactive.any { isTouchInsideView(it, ev) }) return true
+
+        if (glanceContainer.visibility == View.VISIBLE) {
+            for (i in 0 until glanceContainer.childCount) {
+                if (isTouchInsideView(glanceContainer.getChildAt(i), ev)) return true
+            }
+        }
+
+        if (essentialsGridView.visibility == View.VISIBLE) {
+            for (i in 0 until essentialsGridView.childCount) {
+                val child = essentialsGridView.getChildAt(i)
+                if (child is LinearLayout && isTouchInsideView(child, ev)) return true
+            }
+        }
+        return false
+    }
+
+    private fun focusCommandBar() {
+        rootFrame.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        commandInput.requestFocus()
+        commandInput.setSelection(commandInput.text?.length ?: 0)
+        commandInput.post {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(commandInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!themedSheetOverlay.isVisible() &&
             keypadOverlay.visibility != View.VISIBLE &&
@@ -339,6 +387,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        applyStatusBarVisibility()
         updateClockAndMeta()
         updateHubBadge()
         renderGlance()
@@ -348,6 +397,11 @@ class MainActivity : Activity() {
         if (timelineView.visibility == View.VISIBLE) renderTimeline()
         if (insightsView.visibility == View.VISIBLE) loadInsights(activeInsightsRange)
         if (settingsLayer.visibility == View.VISIBLE) refreshInstalledIconPacks()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyStatusBarVisibility()
     }
 
     override fun onPause() {
@@ -651,6 +705,11 @@ class MainActivity : Activity() {
     }
 
     private fun setupEdgeToEdgeInsets() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             window.statusBarColor = Color.TRANSPARENT
@@ -669,6 +728,28 @@ class MainActivity : Activity() {
                 WindowInsets.CONSUMED
             }
             rootFrame.requestApplyInsets()
+        }
+    }
+
+    private fun applyStatusBarVisibility() {
+        val hide = storage.hideStatusBar
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.let { controller ->
+                if (hide) {
+                    controller.systemBarsBehavior =
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsets.Type.statusBars())
+                } else {
+                    controller.show(WindowInsets.Type.statusBars())
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            if (hide) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            }
         }
     }
 
@@ -783,6 +864,7 @@ class MainActivity : Activity() {
 
         homeScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
+            isFillViewport = true
             clipChildren = false
             clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
@@ -1171,6 +1253,8 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = flags
         }
+
+        applyStatusBarVisibility()
 
         val radius = activeTheme.cornerRadiusDp
         val pillRadius = minOf(radius + 6, 26)
@@ -3435,6 +3519,20 @@ class MainActivity : Activity() {
         ) { checked ->
             storage.clock24h = checked
             updateClockAndMeta()
+        })
+        settingsContent.addView(makeToggleRow(
+            "Hide top status bar",
+            storage.hideStatusBar
+        ) { checked ->
+            storage.hideStatusBar = checked
+            applyStatusBarVisibility()
+            rootFrame.requestApplyInsets()
+        })
+        settingsContent.addView(makeToggleRow(
+            "Double-tap empty space for command bar",
+            storage.doubleTapCommandEnabled
+        ) { checked ->
+            storage.doubleTapCommandEnabled = checked
         })
 
         // Behavior & Detox

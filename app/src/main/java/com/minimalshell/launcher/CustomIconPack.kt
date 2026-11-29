@@ -9,6 +9,12 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import java.util.Locale
 
+enum class IconRenderMode {
+    PIXEL,
+    DOT_MATRIX,
+    LINE
+}
+
 data class CustomIconDef(val id: String, val label: String)
 
 object CustomIconPack {
@@ -187,7 +193,7 @@ object CustomIconPack {
 
         val sprite = iconId?.let { pixelSprites[it] }
         if (iconId == null || sprite == null) {
-            drawMonogram(canvas, fallbackLabel, w, theme, mode)
+            drawMonogram(context, canvas, fallbackLabel, w, theme, mode)
             return bmp
         }
 
@@ -256,6 +262,7 @@ object CustomIconPack {
     }
 
     private fun drawMonogram(
+        context: Context,
         canvas: Canvas,
         label: String,
         sizePx: Float,
@@ -290,7 +297,7 @@ object CustomIconPack {
             textSize = sizePx * 0.36f
             typeface = when (mode) {
                 IconRenderMode.PIXEL, IconRenderMode.DOT_MATRIX -> Typeface.create("monospace", Typeface.BOLD)
-                IconRenderMode.LINE -> theme.uiTypeface()
+                IconRenderMode.LINE -> theme.uiTypeface(context)
             }
         }
         val fm = textPaint.fontMetrics

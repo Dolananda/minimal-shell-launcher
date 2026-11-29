@@ -114,9 +114,9 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
             strokeDp = 1
         )
         titleView.setTextColor(theme.accent)
-        titleView.typeface = theme.monoTypeface()
+        titleView.typeface = theme.monoTypeface(context)
         appView.setTextColor(theme.textPrimary)
-        appView.typeface = theme.uiTypeface(fontOverride)
+        appView.typeface = theme.uiTypeface(context, fontOverride)
         codeDisplay.setTextColor(theme.textPrimary)
         codeDisplay.background = context.roundedDrawable(
             fillColor = theme.surface,
@@ -126,7 +126,7 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
         )
         inputDots.setTextColor(theme.accent)
         cancelHint.setTextColor(theme.textSecondary)
-        cancelHint.typeface = theme.uiTypeface(fontOverride)
+        cancelHint.typeface = theme.uiTypeface(context, fontOverride)
 
         keypadGrid.removeAllViews()
         val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "✕")

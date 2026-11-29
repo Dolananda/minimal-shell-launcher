@@ -70,12 +70,14 @@ class MainActivity : Activity() {
         private const val REQ_CALL_PHONE = 102
         private const val REQ_EXPORT_BACKUP = 103
         private const val REQ_IMPORT_BACKUP = 104
+        private const val REQ_IMPORT_FONT = 105
     }
 
     private lateinit var storage: Storage
+    private lateinit var bundledIconEngine: BundledIconEngine
     private lateinit var iconPackManager: IconPackManager
     private lateinit var iconCache: AppIconCache
-    private var activeTheme: LauncherTheme = Themes.PHOSPHOR_CRT
+    private var activeTheme: LauncherTheme = Themes.NOTHING_DOT
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -184,8 +186,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         storage = Storage(this)
+        bundledIconEngine = BundledIconEngine(this)
         iconPackManager = IconPackManager(this)
-        iconCache = AppIconCache(this, iconPackManager)
+        iconCache = AppIconCache(this, bundledIconEngine, iconPackManager)
         activeTheme = Themes.byId(storage.themeId)
 
         allApps = storage.getCachedApps()
@@ -239,6 +242,7 @@ class MainActivity : Activity() {
 
         buildUI()
         applyThemeToUI()
+        bgExecutor.execute { bundledIconEngine.ensureLoaded() }
         loadInstalledApps()
         refreshInstalledIconPacks()
         preloadActiveIconPack()
@@ -328,6 +332,29 @@ class MainActivity : Activity() {
                     }
                 }.onFailure {
                     Toast.makeText(this, "Failed to read backup file", Toast.LENGTH_SHORT).show()
+                }
+            }
+            REQ_IMPORT_FONT -> {
+                runCatching {
+                    val dest = FontManager.customFontFile(this)
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    // Verify Android can parse this font file
+                    val tf = Typeface.createFromFile(dest)
+                    if (tf != null) {
+                        FontManager.clearCustomFontCache()
+                        storage.fontOverride = FontOverrides.CUSTOM
+                        applyThemeToUI()
+                        if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
+                        Toast.makeText(this, "Custom font applied", Toast.LENGTH_SHORT).show()
+                    } else {
+                        dest.delete()
+                        Toast.makeText(this, "Invalid font file (.ttf or .otf required)", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure {
+                    FontManager.customFontFile(this).delete()
+                    Toast.makeText(this, "Could not load font (.ttf or .otf required)", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -538,7 +565,6 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(22), dp(20), dp(14))
         }
 
-        // Top Bar: Clock + Hub Badge + Settings button
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -610,7 +636,6 @@ class MainActivity : Activity() {
         headerRow.addView(rightActions)
         homeLayer.addView(headerRow)
 
-        // Middle Scrollable Area (Day at a Glance + Pinned Essentials Icon Grid)
         homeScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -641,7 +666,6 @@ class MainActivity : Activity() {
         homeScroll.addView(scrollInner)
         homeLayer.addView(homeScroll)
 
-        // Live Command Preview / Inline App & Contact Results Strip
         previewContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -652,7 +676,6 @@ class MainActivity : Activity() {
         ).apply { bottomMargin = dp(8) }
         homeLayer.addView(previewContainer, previewLp)
 
-        // Quick Action Chips
         val chipScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
@@ -663,7 +686,6 @@ class MainActivity : Activity() {
         chipScroll.addView(chipsContainer)
         homeLayer.addView(chipScroll)
 
-        // Bottom Command Pill (Minimal Phone 2 signature)
         commandBarContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -898,8 +920,9 @@ class MainActivity : Activity() {
         settingsLayer.addView(settingsContent)
     }
 
-    private fun currentUiFont(): Typeface = activeTheme.uiTypeface(storage.fontOverride)
-    private fun currentClockFont(): Typeface = activeTheme.clockTypeface(storage.fontOverride)
+    private fun currentUiFont(): Typeface = activeTheme.uiTypeface(this, storage.fontOverride)
+    private fun currentClockFont(): Typeface = activeTheme.clockTypeface(this, storage.fontOverride)
+    private fun currentMonoFont(): Typeface = activeTheme.monoTypeface(this)
 
     private fun applyThemeToUI() {
         window.statusBarColor = activeTheme.bg
@@ -938,11 +961,11 @@ class MainActivity : Activity() {
         metaText.setTextColor(activeTheme.textSecondary)
         metaText.typeface = currentUiFont()
 
-        focusPill.typeface = Typeface.MONOSPACE
+        focusPill.typeface = currentMonoFont()
         focusPill.setTextColor(activeTheme.accentText)
         focusPill.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(radius, 12), 0)
 
-        hubBadgeBtn.typeface = activeTheme.monoTypeface()
+        hubBadgeBtn.typeface = currentMonoFont()
         hubBadgeBtn.setTextColor(activeTheme.textPrimary)
         hubBadgeBtn.background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(radius, 12), 1)
 
@@ -960,7 +983,7 @@ class MainActivity : Activity() {
         updateSendButtonState(commandInput.text.isNotEmpty())
 
         drawerHeaderTitle.setTextColor(activeTheme.textSecondary)
-        drawerHeaderTitle.typeface = activeTheme.monoTypeface()
+        drawerHeaderTitle.typeface = currentMonoFont()
         drawerCloseBtn.setTextColor(activeTheme.textPrimary)
 
         drawerSearchInput.setTextColor(activeTheme.textPrimary)
@@ -971,7 +994,7 @@ class MainActivity : Activity() {
         )
 
         hubTitle.setTextColor(activeTheme.textSecondary)
-        hubTitle.typeface = activeTheme.monoTypeface()
+        hubTitle.typeface = currentMonoFont()
         hubClearBtn.setTextColor(activeTheme.accent)
         hubClearBtn.typeface = currentUiFont()
         hubCloseBtn.setTextColor(activeTheme.textPrimary)
@@ -1162,7 +1185,6 @@ class MainActivity : Activity() {
         glanceContainer.addView(card, lp)
     }
 
-    // Home Screen Essentials: Icon Grid (External Pack or Built-in Pack)
     private fun renderEssentials() {
         essentialsContainer.removeAllViews()
         val pinnedPkgs = storage.getPinnedPackages()
@@ -1184,6 +1206,7 @@ class MainActivity : Activity() {
         val cols = storage.homeGridColumns
         val iconSizeDp = if (cols == 3) 56 else 48
         val style = storage.iconStyle
+        val shape = storage.iconShape
         val uiFont = currentUiFont()
         val customIcons = storage.getCustomIcons()
         val customExtIcons = storage.getCustomExternalIcons()
@@ -1227,10 +1250,11 @@ class MainActivity : Activity() {
                     tintExternal = tintExt,
                     framedExternal = framedExt,
                     customExternalDrawable = extPack?.let { customExtIcons["$it|${app.packageName}"] },
-                    customBuiltInIconId = customIcons[app.packageName],
+                    customBuiltInIconKey = customIcons[app.packageName],
                     sizeDp = iconSizeDp,
                     theme = activeTheme,
-                    builtInIconStyle = style
+                    builtInIconStyle = style,
+                    iconShape = shape
                 )
 
                 val labelView = TextView(this).apply {
@@ -1361,6 +1385,7 @@ class MainActivity : Activity() {
             previewContainer.addView(tv)
         } else {
             val style = storage.iconStyle
+            val shape = storage.iconShape
             val customIcons = storage.getCustomIcons()
             val customExtIcons = storage.getCustomExternalIcons()
             val extPack = activeExternalPack()
@@ -1390,10 +1415,11 @@ class MainActivity : Activity() {
                     tintExternal = tintExt,
                     framedExternal = framedExt,
                     customExternalDrawable = extPack?.let { customExtIcons["$it|${app.packageName}"] },
-                    customBuiltInIconId = customIcons[app.packageName],
+                    customBuiltInIconKey = customIcons[app.packageName],
                     sizeDp = 26,
                     theme = activeTheme,
-                    builtInIconStyle = style
+                    builtInIconStyle = style,
+                    iconShape = shape
                 )
 
                 val tv = TextView(this).apply {
@@ -1762,6 +1788,7 @@ class MainActivity : Activity() {
 
         val pinned = storage.getPinnedPackages().toSet()
         val style = storage.iconStyle
+        val shape = storage.iconShape
         val uiFont = currentUiFont()
         val customIcons = storage.getCustomIcons()
         val customExtIcons = storage.getCustomExternalIcons()
@@ -1819,10 +1846,11 @@ class MainActivity : Activity() {
                     tintExternal = tintExt,
                     framedExternal = framedExt,
                     customExternalDrawable = extPack?.let { customExtIcons["$it|${item.packageName}"] },
-                    customBuiltInIconId = customIcons[item.packageName],
+                    customBuiltInIconKey = customIcons[item.packageName],
                     sizeDp = 34,
                     theme = activeTheme,
-                    builtInIconStyle = style
+                    builtInIconStyle = style,
+                    iconShape = shape
                 )
                 return row
             }
@@ -1837,7 +1865,7 @@ class MainActivity : Activity() {
             val tv = TextView(this).apply {
                 text = letter
                 textSize = 10f
-                typeface = Typeface.MONOSPACE
+                typeface = currentMonoFont()
                 gravity = Gravity.CENTER
                 setTextColor(activeTheme.textSecondary)
                 layoutParams = LinearLayout.LayoutParams(
@@ -1955,7 +1983,7 @@ class MainActivity : Activity() {
                 text = "${entry.appLabel.uppercase(Locale.US)}  ·  $relTime"
                 textSize = 11f
                 letterSpacing = 0.08f
-                typeface = activeTheme.monoTypeface()
+                typeface = currentMonoFont()
                 setTextColor(activeTheme.accent)
             })
 
@@ -2127,6 +2155,143 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // Searchable built-in picker across all bundled Arcticons + 42 categories!
+    private fun showBuiltInIconPickerDialog(app: AppEntry) {
+        val style = storage.iconStyle
+        val shape = storage.iconShape
+
+        // Combine 42 categories + all bundled Arcticons drawables into one searchable list
+        val catalog = mutableListOf<Pair<String, String>>()
+        CustomIconPack.ALL_DEFS.forEach { def -> catalog.add(def.id to def.label) }
+        bundledIconEngine.getAllBundledArcticons().forEach { resName ->
+            val pretty = resName.removePrefix("ic_arc_").replace('_', ' ')
+            catalog.add(resName to pretty)
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(activeTheme.bg)
+            setPadding(dp(14), dp(12), dp(14), dp(10))
+        }
+
+        val searchBox = EditText(this).apply {
+            hint = "Search built-in icons..."
+            textSize = 14f
+            isSingleLine = true
+            setTextColor(activeTheme.textPrimary)
+            setHintTextColor(activeTheme.textSecondary)
+            typeface = currentUiFont()
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 10), 1)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+        root.addView(searchBox, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) })
+
+        val statusText = TextView(this).apply {
+            textSize = 11.5f
+            typeface = currentMonoFont()
+            setTextColor(activeTheme.textSecondary)
+            setPadding(dp(2), 0, dp(2), dp(8))
+        }
+        root.addView(statusText)
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
+        }
+        val gridCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(gridCol)
+        root.addView(scroll)
+
+        var dialog: AlertDialog? = null
+
+        fun renderMatches(query: String) {
+            gridCol.removeAllViews()
+            val q = query.trim().lowercase(Locale.US)
+            val matches = if (q.isEmpty()) {
+                catalog.take(50)
+            } else {
+                catalog.filter { it.second.lowercase(Locale.US).contains(q) || it.first.lowercase(Locale.US).contains(q) }
+                    .sortedBy { !it.second.lowercase(Locale.US).startsWith(q) }
+                    .take(50)
+            }
+
+            statusText.text = if (q.isEmpty()) {
+                "${catalog.size} built-in icons · type to search"
+            } else {
+                "${matches.size} match(es) for \"$q\""
+            }
+
+            val cols = 5
+            matches.chunked(cols).forEach { chunk ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(6))
+                }
+                chunk.forEach { (key, label) ->
+                    val cell = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        setPadding(dp(2), dp(4), dp(2), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        setOnClickListener {
+                            storage.setCustomIcon(app.packageName, key)
+                            iconCache.invalidate()
+                            renderEssentials()
+                            refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                            dialog?.dismiss()
+                        }
+                    }
+                    val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                    cell.addView(iv, LinearLayout.LayoutParams(dp(42), dp(42)))
+                    iconCache.bindBundledPreview(iv, key, label, 42, activeTheme, style, shape)
+
+                    cell.addView(TextView(this).apply {
+                        text = label
+                        textSize = 9f
+                        typeface = currentMonoFont()
+                        setTextColor(activeTheme.textSecondary)
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, dp(3), 0, 0)
+                    })
+                    row.addView(cell)
+                }
+                repeat(cols - chunk.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                }
+                gridCol.addView(row)
+            }
+        }
+
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                renderMatches(s?.toString().orEmpty())
+            }
+        })
+
+        renderMatches("")
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Icon for ${app.label}")
+            .setView(root)
+            .setNeutralButton("Reset Auto") { _, _ ->
+                storage.setCustomIcon(app.packageName, null)
+                iconCache.invalidate()
+                renderEssentials()
+                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.show()
+    }
+
     private fun showExternalIconPickerDialog(app: AppEntry, packPkg: String) {
         val packLabel = installedIconPacks.firstOrNull { it.packageName == packPkg }?.label ?: "Icon Pack"
         val tintExt = activeTintExternal()
@@ -2155,7 +2320,7 @@ class MainActivity : Activity() {
         val statusText = TextView(this).apply {
             text = "Loading icons..."
             textSize = 12f
-            typeface = activeTheme.monoTypeface()
+            typeface = currentMonoFont()
             setTextColor(activeTheme.textSecondary)
             setPadding(dp(2), 0, dp(2), dp(8))
         }
@@ -2218,7 +2383,7 @@ class MainActivity : Activity() {
                     cell.addView(TextView(this).apply {
                         text = dName.replace('_', ' ')
                         textSize = 9f
-                        typeface = activeTheme.monoTypeface()
+                        typeface = currentMonoFont()
                         setTextColor(activeTheme.textSecondary)
                         gravity = Gravity.CENTER
                         maxLines = 1
@@ -2274,74 +2439,6 @@ class MainActivity : Activity() {
                 }
             }
         }
-    }
-
-    private fun showBuiltInIconPickerDialog(app: AppEntry) {
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(activeTheme.bg)
-        }
-        val gridCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-        }
-        scroll.addView(gridCol)
-
-        var dialog: AlertDialog? = null
-        val style = storage.iconStyle
-        val cols = 5
-
-        CustomIconPack.ALL_DEFS.chunked(cols).forEach { chunk ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, dp(6))
-            }
-            chunk.forEach { def ->
-                val cell = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(dp(2), dp(4), dp(2), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    setOnClickListener {
-                        storage.setCustomIcon(app.packageName, def.id)
-                        renderEssentials()
-                        refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-                        dialog?.dismiss()
-                    }
-                }
-                val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-                cell.addView(iv, LinearLayout.LayoutParams(dp(42), dp(42)))
-                iconCache.bindIconById(iv, def.id, def.label, 42, activeTheme, style)
-
-                cell.addView(TextView(this).apply {
-                    text = def.label
-                    textSize = 9.5f
-                    typeface = activeTheme.monoTypeface()
-                    setTextColor(activeTheme.textSecondary)
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, dp(3), 0, 0)
-                })
-                row.addView(cell)
-            }
-            repeat(cols - chunk.size) {
-                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            }
-            gridCol.addView(row)
-        }
-
-        dialog = AlertDialog.Builder(this)
-            .setTitle("Icon for ${app.label}")
-            .setView(scroll)
-            .setNeutralButton("Reset Auto") { _, _ ->
-                storage.setCustomIcon(app.packageName, null)
-                renderEssentials()
-                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-            }
-            .setNegativeButton("Cancel", null)
-            .create()
-        dialog.show()
     }
 
     private fun showRenameDialog(app: AppEntry) {
@@ -2437,7 +2534,7 @@ class MainActivity : Activity() {
             text = "MINIMALSHELL SETTINGS"
             textSize = 13f
             letterSpacing = 0.16f
-            typeface = activeTheme.monoTypeface()
+            typeface = currentMonoFont()
             setTextColor(activeTheme.textSecondary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -2461,7 +2558,7 @@ class MainActivity : Activity() {
         insightsBtn.addView(TextView(this).apply {
             text = "Insights"
             textSize = 15f
-            typeface = Typeface.create("monospace", Typeface.BOLD)
+            typeface = currentMonoFont()
             setTextColor(activeTheme.accentText)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -2474,13 +2571,10 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(4) })
 
-        // Theme Picker
+        // Theme Picker with Live Built-In Icon & Studio Font Preview
         addSectionTitle("THEMES")
-        val installedMap = installedIconPacks.associateBy { it.packageName }
         Themes.ALL.forEach { t ->
             val selected = t.id == activeTheme.id
-            val pairedPackPkg = storage.getThemeIconPack(t.id)
-            val pairedPackName = pairedPackPkg?.let { installedMap[it]?.label ?: it.substringAfterLast('.') }
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2501,9 +2595,15 @@ class MainActivity : Activity() {
                 }
             }
 
+            // Live preview of this theme's signature built-in icon style on its own background
+            val iconHolder = FrameLayout(this).apply {
+                background = roundedDrawable(t.bg, t.border, minOf(t.cornerRadiusDp, 10), 1)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
             val previewIcon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-            card.addView(previewIcon, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(12) })
-            iconCache.bindIconById(previewIcon, "phone", "Phone", 36, t, IconStyles.THEME)
+            iconHolder.addView(previewIcon, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+            card.addView(iconHolder, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(12) })
+            iconCache.bindBundledPreview(previewIcon, "phone", "Phone", 34, t, IconStyles.THEME, IconShapes.THEME)
 
             val textCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -2511,14 +2611,14 @@ class MainActivity : Activity() {
             }
             textCol.addView(TextView(this).apply {
                 text = t.label
-                textSize = 15f
-                typeface = t.uiTypeface(FontOverrides.THEME)
+                textSize = 15.5f
+                typeface = t.uiTypeface(this@MainActivity, FontOverrides.THEME)
                 setTextColor(if (selected) activeTheme.accent else activeTheme.textPrimary)
             })
             textCol.addView(TextView(this).apply {
-                text = if (pairedPackName != null) "${t.subtitle}  ·  $pairedPackName" else t.subtitle
+                text = t.subtitle
                 textSize = 11f
-                typeface = activeTheme.monoTypeface()
+                typeface = currentMonoFont()
                 setTextColor(activeTheme.textSecondary)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -2538,127 +2638,92 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = dp(8) })
         }
 
-        // ICON PACK FOR ACTIVE THEME (supports Arcticons, Lawnicons, Monocons, Delta, Appstract, etc.)
-        val activePackPkg = activeExternalPack()
-        addSectionTitle("ICON PACK FOR ${activeTheme.label.uppercase(Locale.US)}")
-
-        val packOptions = mutableListOf<Pair<String, String>>()
-        packOptions.add("" to "Built-in Minimal")
-        installedIconPacks.forEach { packOptions.add(it.packageName to it.label) }
-        if (activePackPkg != null && packOptions.none { it.first == activePackPkg }) {
-            packOptions.add(activePackPkg to activePackPkg.substringAfterLast('.'))
-        }
-
-        settingsContent.addView(makeChipSelectorRow(packOptions, activePackPkg.orEmpty()) { chosenPkg ->
-            val pkgOrNull = chosenPkg.takeIf { it.isNotBlank() }
-            storage.setThemeIconPack(activeTheme.id, pkgOrNull)
-            if (pkgOrNull != null) {
-                val packMeta = installedIconPacks.firstOrNull { it.packageName == pkgOrNull }
-                if (packMeta != null) {
-                    storage.setThemeTintExternal(activeTheme.id, packMeta.likelyMonochrome)
-                }
-            }
+        // Built-In Niagara-Style Icon Styles (Zero External Downloads Needed!)
+        addSectionTitle("ICON STYLE")
+        settingsContent.addView(makeChipSelectorRow(IconStyles.ALL, storage.iconStyle) { id ->
+            storage.iconStyle = id
+            // Switching built-in icon style clears any external pack override on this theme so change is immediate
+            if (activeExternalPack() != null) storage.setThemeIconPack(activeTheme.id, null)
             iconCache.invalidate()
-            preloadActiveIconPack()
+            applyThemeToUI()
+            renderSettingsScreen()
+        })
+
+        addSectionTitle("ICON SHAPE")
+        settingsContent.addView(makeChipSelectorRow(IconShapes.ALL, storage.iconShape) { id ->
+            storage.iconShape = id
+            iconCache.invalidate()
             renderEssentials()
             refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
             renderSettingsScreen()
         })
 
-        if (activePackPkg != null) {
-            val activePackLabel = installedMap[activePackPkg]?.label ?: activePackPkg.substringAfterLast('.')
-            settingsContent.addView(makeToggleRow(
-                "Tint $activePackLabel to theme colors",
-                activeTintExternal()
-            ) { checked ->
-                storage.setThemeTintExternal(activeTheme.id, checked)
-                iconCache.invalidate()
-                renderEssentials()
-                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-            })
-
-            settingsContent.addView(makeChipSelectorRow(IconFrameModes.ALL, storage.externalIconFrame) { mode ->
-                storage.externalIconFrame = mode
-                iconCache.invalidate()
-                renderEssentials()
-                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-                renderSettingsScreen()
-            })
-
-            settingsContent.addView(makeSettingsActionRow(
-                "Apply $activePackLabel to all 8 themes"
-            ) {
-                storage.applyIconPackToAllThemes(activePackPkg, activeTintExternal())
-                iconCache.invalidate()
-                preloadActiveIconPack()
-                renderSettingsScreen()
-                Toast.makeText(this, "Applied $activePackLabel to all themes", Toast.LENGTH_SHORT).show()
-            })
-        } else {
-            // Built-in icon style selector when no external pack is assigned to this theme
-            settingsContent.addView(makeChipSelectorRow(IconStyles.ALL, storage.iconStyle) { id ->
-                storage.iconStyle = id
-                iconCache.invalidate()
-                applyThemeToUI()
-                renderSettingsScreen()
-            })
-        }
-
-        // Recommended Open-Source Icon Packs (direct download links)
-        addSectionTitle("RECOMMENDED FREE ICON PACKS")
-        IconPackManager.RECOMMENDED_PACKS.forEach { rec ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                setOnClickListener {
-                    safeStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rec.url)), "No browser found")
-                }
-            }
-            val titleRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            titleRow.addView(TextView(this).apply {
-                text = rec.name
-                textSize = 14f
-                typeface = currentUiFont()
-                setTextColor(activeTheme.textPrimary)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            titleRow.addView(TextView(this).apply {
-                text = "GET ↗"
-                textSize = 11f
-                typeface = activeTheme.monoTypeface()
-                setTextColor(activeTheme.accent)
-            })
-            card.addView(titleRow)
-            card.addView(TextView(this).apply {
-                text = "${rec.subtitle} (${rec.license})"
-                textSize = 11.5f
-                typeface = currentUiFont()
-                setTextColor(activeTheme.textSecondary)
-                setPadding(0, dp(2), 0, 0)
-            })
-            card.addView(TextView(this).apply {
-                text = "Pairs with: ${rec.bestForThemes}"
-                textSize = 10.5f
-                typeface = activeTheme.monoTypeface()
-                setTextColor(activeTheme.textSecondary)
-                setPadding(0, dp(3), 0, 0)
-            })
-            settingsContent.addView(card, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) })
-        }
-
-        // Typography Override
+        // Built-In Studio Fonts + Custom Font Import (Niagara-style)
         addSectionTitle("FONT STYLE")
-        settingsContent.addView(makeChipSelectorRow(FontOverrides.ALL, storage.fontOverride) { id ->
+        val fontOptions = FontOverrides.ALL.toMutableList()
+        if (FontManager.hasCustomFont(this)) {
+            fontOptions.add(FontOverrides.CUSTOM to "Imported Font")
+        }
+        settingsContent.addView(makeFontChipSelectorRow(fontOptions, storage.fontOverride) { id ->
             storage.fontOverride = id
             applyThemeToUI()
             renderSettingsScreen()
         })
+        settingsContent.addView(makeSettingsActionRow(
+            if (FontManager.hasCustomFont(this)) "Replace Custom Font (.ttf / .otf)" else "Import Custom Font (.ttf / .otf)"
+        ) {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            runCatching {
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_IMPORT_FONT)
+            }.onFailure { Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show() }
+        })
+
+        // Optional External Icon Pack section — ONLY shown quietly if user already has one installed
+        val activePackPkg = activeExternalPack()
+        if (installedIconPacks.isNotEmpty() || activePackPkg != null) {
+            val installedMap = installedIconPacks.associateBy { it.packageName }
+            addSectionTitle("EXTERNAL ICON PACK (OPTIONAL)")
+            val packOptions = mutableListOf<Pair<String, String>>()
+            packOptions.add("" to "Use Built-In")
+            installedIconPacks.forEach { packOptions.add(it.packageName to it.label) }
+            settingsContent.addView(makeChipSelectorRow(packOptions, activePackPkg.orEmpty()) { chosenPkg ->
+                val pkgOrNull = chosenPkg.takeIf { it.isNotBlank() }
+                storage.setThemeIconPack(activeTheme.id, pkgOrNull)
+                if (pkgOrNull != null) {
+                    val packMeta = installedIconPacks.firstOrNull { it.packageName == pkgOrNull }
+                    if (packMeta != null) storage.setThemeTintExternal(activeTheme.id, packMeta.likelyMonochrome)
+                }
+                iconCache.invalidate()
+                preloadActiveIconPack()
+                renderEssentials()
+                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                renderSettingsScreen()
+            })
+
+            if (activePackPkg != null) {
+                val activePackLabel = installedMap[activePackPkg]?.label ?: activePackPkg.substringAfterLast('.')
+                settingsContent.addView(makeToggleRow(
+                    "Tint $activePackLabel to theme colors",
+                    activeTintExternal()
+                ) { checked ->
+                    storage.setThemeTintExternal(activeTheme.id, checked)
+                    iconCache.invalidate()
+                    renderEssentials()
+                    refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                })
+                settingsContent.addView(makeChipSelectorRow(IconFrameModes.ALL, storage.externalIconFrame) { mode ->
+                    storage.externalIconFrame = mode
+                    iconCache.invalidate()
+                    renderEssentials()
+                    refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                    renderSettingsScreen()
+                })
+            }
+        }
 
         // Home Grid & Clock
         addSectionTitle("HOME LAYOUT")
@@ -2836,12 +2901,50 @@ class MainActivity : Activity() {
                 /hub · /insights → Notification Hub / Insights
             """.trimIndent()
             textSize = 12f
-            typeface = Typeface.MONOSPACE
+            typeface = currentMonoFont()
             setTextColor(activeTheme.textSecondary)
             setLineSpacing(dp(4).toFloat(), 1f)
             background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         })
+    }
+
+    private fun makeFontChipSelectorRow(
+        options: List<Pair<String, String>>,
+        selectedId: String,
+        onSelect: (String) -> Unit
+    ): View {
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(2), 0, dp(8))
+        }
+        val r = minOf(activeTheme.cornerRadiusDp, 12)
+        options.forEach { (id, label) ->
+            val selected = id == selectedId
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 13f
+                typeface = if (id == FontOverrides.THEME) currentUiFont()
+                else FontManager.previewTypeface(this@MainActivity, id)
+                setTextColor(if (selected) activeTheme.accentText else activeTheme.textPrimary)
+                background = roundedDrawable(
+                    if (selected) activeTheme.accent else activeTheme.surface,
+                    if (selected) Color.TRANSPARENT else activeTheme.border,
+                    r,
+                    if (selected) 0 else 1
+                )
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener { onSelect(id) }
+            }
+            row.addView(tv, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(8) })
+        }
+        scroll.addView(row)
+        return scroll
     }
 
     private fun makeChipSelectorRow(
@@ -2937,7 +3040,7 @@ class MainActivity : Activity() {
             text = title
             textSize = 11f
             letterSpacing = 0.14f
-            typeface = activeTheme.monoTypeface()
+            typeface = currentMonoFont()
             setTextColor(activeTheme.textSecondary)
             setPadding(dp(2), dp(18), 0, dp(8))
         })

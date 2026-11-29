@@ -21,10 +21,65 @@ enum class BackdropStyle {
     SWISS_BORDER
 }
 
-enum class IconRenderMode {
-    PIXEL,
-    DOT_MATRIX,
-    LINE
+enum class BuiltInIconStyle(val id: String, val label: String) {
+    ARCTICONS_LINE("arc_line", "Arcticons Line"),
+    OUTLINE_TILE("outline_tile", "Outline Tile"),
+    SOFT_FILL("soft_fill", "Soft Fill"),
+    STICKER("sticker", "Sticker"),
+    PIXEL_24("pixel_24", "Pixel 24×24"),
+    MINIMAL_DOTS("dots", "Minimal Dots")
+}
+
+object IconStyles {
+    const val THEME = "theme"
+
+    val ALL: List<Pair<String, String>> = listOf(THEME to "Theme Default") +
+        BuiltInIconStyle.values().map { it.id to it.label }
+
+    fun resolve(styleId: String, theme: LauncherTheme): BuiltInIconStyle =
+        BuiltInIconStyle.values().firstOrNull { it.id == styleId } ?: theme.defaultIconStyle
+}
+
+object IconShapes {
+    const val THEME = "theme"
+    const val SQUIRCLE = "squircle"
+    const val CIRCLE = "circle"
+    const val SQUARE = "square"
+
+    val ALL = listOf(
+        THEME to "Theme Shape",
+        SQUIRCLE to "Squircle",
+        CIRCLE to "Circle",
+        SQUARE to "Sharp"
+    )
+
+    fun radiusFraction(shapeId: String, theme: LauncherTheme): Float = when (shapeId) {
+        CIRCLE -> 0.50f
+        SQUIRCLE -> 0.28f
+        SQUARE -> 0.04f
+        else -> (theme.tileRadiusDp / 48f).coerceIn(0f, 0.50f)
+    }
+}
+
+object FontOverrides {
+    const val THEME = "theme"
+    const val OUTFIT = "outfit"
+    const val SPACE = "space"
+    const val PLAYFAIR = "playfair"
+    const val MONO = "mono"
+    const val CONDENSED = "condensed"
+    const val PIXEL = "pixel"
+    const val CUSTOM = "custom"
+
+    val ALL = listOf(
+        THEME to "Theme Default",
+        OUTFIT to "Outfit",
+        SPACE to "Space Grotesk",
+        PLAYFAIR to "Playfair Serif",
+        MONO to "JetBrains Mono",
+        CONDENSED to "Barlow Condensed",
+        PIXEL to "Silkscreen Pixel"
+    )
 }
 
 data class LauncherTheme(
@@ -42,14 +97,12 @@ data class LauncherTheme(
     val iconFg: Int,
     val iconTile: Int,
     val iconBorder: Int,
-    val iconRenderMode: IconRenderMode,
+    val defaultIconStyle: BuiltInIconStyle,
     val isLight: Boolean,
     val cornerRadiusDp: Int,
     val tileRadiusDp: Int,
-    val clockFontFamily: String,
-    val clockFontStyle: Int,
-    val uiFontFamily: String,
-    val uiFontStyle: Int,
+    val clockFontKey: String,
+    val uiFontKey: String,
     val clockLetterSpacing: Float,
     val backdropStyle: BackdropStyle
 )
@@ -59,7 +112,7 @@ object Themes {
     val PHOSPHOR_CRT = LauncherTheme(
         id = "phosphor_crt",
         label = "Phosphor CRT",
-        subtitle = "Terminal mint · 16px pixel icons",
+        subtitle = "JetBrains Mono · Pixel 24×24",
         bg = Color.parseColor("#06110B"),
         bgSecondary = Color.parseColor("#0A1C12"),
         surface = Color.parseColor("#0D1F15"),
@@ -69,24 +122,22 @@ object Themes {
         accent = Color.parseColor("#72F2A8"),
         accentText = Color.parseColor("#06110B"),
         iconFg = Color.parseColor("#8CF7B5"),
-        iconTile = Color.parseColor("#0B1C12"),
+        iconTile = Color.parseColor("#0B1E14"),
         iconBorder = Color.parseColor("#2A6844"),
-        iconRenderMode = IconRenderMode.PIXEL,
+        defaultIconStyle = BuiltInIconStyle.PIXEL_24,
         isLight = false,
         cornerRadiusDp = 4,
         tileRadiusDp = 4,
-        clockFontFamily = "monospace",
-        clockFontStyle = Typeface.BOLD,
-        uiFontFamily = "monospace",
-        uiFontStyle = Typeface.NORMAL,
-        clockLetterSpacing = 0.04f,
+        clockFontKey = FontOverrides.MONO,
+        uiFontKey = FontOverrides.MONO,
+        clockLetterSpacing = 0.03f,
         backdropStyle = BackdropStyle.SCANLINES
     )
 
     val NOTHING_DOT = LauncherTheme(
         id = "nothing_dot",
         label = "Nothing Dot",
-        subtitle = "Pitch black · crimson · dot-matrix icons",
+        subtitle = "Space Grotesk · Arcticons Line",
         bg = Color.parseColor("#080808"),
         bgSecondary = Color.parseColor("#111111"),
         surface = Color.parseColor("#141414"),
@@ -96,24 +147,22 @@ object Themes {
         accent = Color.parseColor("#E83B28"),
         accentText = Color.parseColor("#FFFFFF"),
         iconFg = Color.parseColor("#F2F2F2"),
-        iconTile = Color.parseColor("#141414"),
+        iconTile = Color.parseColor("#151515"),
         iconBorder = Color.parseColor("#2E2E2E"),
-        iconRenderMode = IconRenderMode.DOT_MATRIX,
+        defaultIconStyle = BuiltInIconStyle.ARCTICONS_LINE,
         isLight = false,
         cornerRadiusDp = 16,
         tileRadiusDp = 14,
-        clockFontFamily = "sans-serif-condensed-light",
-        clockFontStyle = Typeface.NORMAL,
-        uiFontFamily = "sans-serif-condensed",
-        uiFontStyle = Typeface.NORMAL,
-        clockLetterSpacing = 0.06f,
+        clockFontKey = FontOverrides.SPACE,
+        uiFontKey = FontOverrides.SPACE,
+        clockLetterSpacing = 0.02f,
         backdropStyle = BackdropStyle.DOT_MATRIX
     )
 
     val EDITORIAL_INK = LauncherTheme(
         id = "editorial_ink",
         label = "Editorial Ink",
-        subtitle = "Warm parchment · serif · fine line icons",
+        subtitle = "Playfair Serif · Outline Tile",
         bg = Color.parseColor("#F4EFE6"),
         bgSecondary = Color.parseColor("#EAE1D3"),
         surface = Color.parseColor("#ECE5D8"),
@@ -123,16 +172,14 @@ object Themes {
         accent = Color.parseColor("#C84B31"),
         accentText = Color.parseColor("#FAF6F0"),
         iconFg = Color.parseColor("#1C1814"),
-        iconTile = Color.parseColor("#ECE5D8"),
+        iconTile = Color.parseColor("#EDE6D9"),
         iconBorder = Color.parseColor("#BFB39B"),
-        iconRenderMode = IconRenderMode.LINE,
+        defaultIconStyle = BuiltInIconStyle.OUTLINE_TILE,
         isLight = true,
-        cornerRadiusDp = 8,
-        tileRadiusDp = 10,
-        clockFontFamily = "serif",
-        clockFontStyle = Typeface.NORMAL,
-        uiFontFamily = "serif",
-        uiFontStyle = Typeface.NORMAL,
+        cornerRadiusDp = 10,
+        tileRadiusDp = 12,
+        clockFontKey = FontOverrides.PLAYFAIR,
+        uiFontKey = FontOverrides.PLAYFAIR,
         clockLetterSpacing = -0.02f,
         backdropStyle = BackdropStyle.SOFT_GRADIENT
     )
@@ -140,7 +187,7 @@ object Themes {
     val NORDIC_FROST = LauncherTheme(
         id = "nordic_frost",
         label = "Nordic Frost",
-        subtitle = "Arctic slate · cyan · clean line icons",
+        subtitle = "Outfit · Soft Fill Badges",
         bg = Color.parseColor("#101720"),
         bgSecondary = Color.parseColor("#182433"),
         surface = Color.parseColor("#192330"),
@@ -150,43 +197,39 @@ object Themes {
         accent = Color.parseColor("#7DD3FC"),
         accentText = Color.parseColor("#0B1622"),
         iconFg = Color.parseColor("#D8EEFF"),
-        iconTile = Color.parseColor("#172330"),
-        iconBorder = Color.parseColor("#2E435B"),
-        iconRenderMode = IconRenderMode.LINE,
+        iconTile = Color.parseColor("#1B2B3C"),
+        iconBorder = Color.parseColor("#324B66"),
+        defaultIconStyle = BuiltInIconStyle.SOFT_FILL,
         isLight = false,
-        cornerRadiusDp = 16,
-        tileRadiusDp = 14,
-        clockFontFamily = "sans-serif-thin",
-        clockFontStyle = Typeface.NORMAL,
-        uiFontFamily = "sans-serif-light",
-        uiFontStyle = Typeface.NORMAL,
-        clockLetterSpacing = 0.03f,
+        cornerRadiusDp = 18,
+        tileRadiusDp = 16,
+        clockFontKey = FontOverrides.OUTFIT,
+        uiFontKey = FontOverrides.OUTFIT,
+        clockLetterSpacing = 0.01f,
         backdropStyle = BackdropStyle.SOFT_GRADIENT
     )
 
     val KYOTO_MATCHA = LauncherTheme(
         id = "kyoto_matcha",
         label = "Kyoto Matcha",
-        subtitle = "Washi sage · 90s LCD pixel icons",
-        bg = Color.parseColor("#DCE2CE"),
-        bgSecondary = Color.parseColor("#CED6BD"),
-        surface = Color.parseColor("#D2DAC1"),
-        border = Color.parseColor("#8E9C7B"),
+        subtitle = "Playfair · Sticker Badges",
+        bg = Color.parseColor("#E5E9DB"),
+        bgSecondary = Color.parseColor("#D6DEC7"),
+        surface = Color.parseColor("#DCE2CE"),
+        border = Color.parseColor("#9BA889"),
         textPrimary = Color.parseColor("#1E2E20"),
         textSecondary = Color.parseColor("#4B5E4D"),
-        accent = Color.parseColor("#2E5739"),
-        accentText = Color.parseColor("#EDF1E4"),
+        accent = Color.parseColor("#346140"),
+        accentText = Color.parseColor("#F1F4EA"),
         iconFg = Color.parseColor("#1E2E20"),
-        iconTile = Color.parseColor("#CED6BD"),
-        iconBorder = Color.parseColor("#7D8D6A"),
-        iconRenderMode = IconRenderMode.PIXEL,
+        iconTile = Color.parseColor("#D3DCC3"),
+        iconBorder = Color.parseColor("#859673"),
+        defaultIconStyle = BuiltInIconStyle.STICKER,
         isLight = true,
-        cornerRadiusDp = 6,
-        tileRadiusDp = 4,
-        clockFontFamily = "serif",
-        clockFontStyle = Typeface.ITALIC,
-        uiFontFamily = "monospace",
-        uiFontStyle = Typeface.NORMAL,
+        cornerRadiusDp = 14,
+        tileRadiusDp = 14,
+        clockFontKey = FontOverrides.PLAYFAIR,
+        uiFontKey = FontOverrides.OUTFIT,
         clockLetterSpacing = 0.0f,
         backdropStyle = BackdropStyle.SOFT_GRADIENT
     )
@@ -194,7 +237,7 @@ object Themes {
     val CYBER_AMBER = LauncherTheme(
         id = "cyber_amber",
         label = "Cyber Amber",
-        subtitle = "Retro mainframe · amber pixel icons",
+        subtitle = "JetBrains Mono · Pixel 24×24",
         bg = Color.parseColor("#0F0B04"),
         bgSecondary = Color.parseColor("#1A1206"),
         surface = Color.parseColor("#1A1307"),
@@ -204,24 +247,22 @@ object Themes {
         accent = Color.parseColor("#FFB423"),
         accentText = Color.parseColor("#0F0B04"),
         iconFg = Color.parseColor("#FFB423"),
-        iconTile = Color.parseColor("#171005"),
+        iconTile = Color.parseColor("#181105"),
         iconBorder = Color.parseColor("#63440F"),
-        iconRenderMode = IconRenderMode.PIXEL,
+        defaultIconStyle = BuiltInIconStyle.PIXEL_24,
         isLight = false,
         cornerRadiusDp = 2,
-        tileRadiusDp = 2,
-        clockFontFamily = "monospace",
-        clockFontStyle = Typeface.BOLD,
-        uiFontFamily = "monospace",
-        uiFontStyle = Typeface.NORMAL,
-        clockLetterSpacing = 0.05f,
+        tileRadiusDp = 3,
+        clockFontKey = FontOverrides.MONO,
+        uiFontKey = FontOverrides.MONO,
+        clockLetterSpacing = 0.04f,
         backdropStyle = BackdropStyle.SCANLINES
     )
 
     val BAUHAUS_SWISS = LauncherTheme(
         id = "bauhaus_swiss",
         label = "Bauhaus Swiss",
-        subtitle = "Gallery white · cobalt · brutalist line",
+        subtitle = "Barlow Condensed · Sharp Tile",
         bg = Color.parseColor("#F8F8F6"),
         bgSecondary = Color.parseColor("#EFEFEB"),
         surface = Color.parseColor("#FFFFFF"),
@@ -233,22 +274,20 @@ object Themes {
         iconFg = Color.parseColor("#111111"),
         iconTile = Color.parseColor("#FFFFFF"),
         iconBorder = Color.parseColor("#181818"),
-        iconRenderMode = IconRenderMode.LINE,
+        defaultIconStyle = BuiltInIconStyle.OUTLINE_TILE,
         isLight = true,
         cornerRadiusDp = 0,
         tileRadiusDp = 0,
-        clockFontFamily = "sans-serif-black",
-        clockFontStyle = Typeface.NORMAL,
-        uiFontFamily = "sans-serif-condensed",
-        uiFontStyle = Typeface.BOLD,
-        clockLetterSpacing = -0.03f,
+        clockFontKey = FontOverrides.CONDENSED,
+        uiFontKey = FontOverrides.CONDENSED,
+        clockLetterSpacing = 0.01f,
         backdropStyle = BackdropStyle.SWISS_BORDER
     )
 
     val MIDNIGHT_ROSE = LauncherTheme(
         id = "midnight_rose",
         label = "Midnight Rose",
-        subtitle = "Obsidian plum · rose gold · fine line",
+        subtitle = "Outfit · Soft Rose Fill",
         bg = Color.parseColor("#120D14"),
         bgSecondary = Color.parseColor("#1D1421"),
         surface = Color.parseColor("#1E1622"),
@@ -258,17 +297,15 @@ object Themes {
         accent = Color.parseColor("#E8929E"),
         accentText = Color.parseColor("#180E14"),
         iconFg = Color.parseColor("#F5DCE1"),
-        iconTile = Color.parseColor("#1D1421"),
-        iconBorder = Color.parseColor("#47324D"),
-        iconRenderMode = IconRenderMode.LINE,
+        iconTile = Color.parseColor("#211726"),
+        iconBorder = Color.parseColor("#4B3552"),
+        defaultIconStyle = BuiltInIconStyle.SOFT_FILL,
         isLight = false,
         cornerRadiusDp = 20,
-        tileRadiusDp = 16,
-        clockFontFamily = "sans-serif-light",
-        clockFontStyle = Typeface.ITALIC,
-        uiFontFamily = "sans-serif-light",
-        uiFontStyle = Typeface.NORMAL,
-        clockLetterSpacing = 0.02f,
+        tileRadiusDp = 24,
+        clockFontKey = FontOverrides.OUTFIT,
+        uiFontKey = FontOverrides.OUTFIT,
+        clockLetterSpacing = 0.01f,
         backdropStyle = BackdropStyle.SOFT_GRADIENT
     )
 
@@ -288,64 +325,18 @@ object Themes {
         "paper_light" -> EDITORIAL_INK
         "retro_lcd" -> KYOTO_MATCHA
         "amber_term" -> CYBER_AMBER
-        else -> ALL.firstOrNull { it.id == id } ?: PHOSPHOR_CRT
+        else -> ALL.firstOrNull { it.id == id } ?: NOTHING_DOT
     }
 }
 
-object FontOverrides {
-    const val THEME = "theme"
-    const val SANS = "sans"
-    const val SERIF = "serif"
-    const val CONDENSED = "condensed"
-    const val MONO = "mono"
+fun LauncherTheme.uiTypeface(context: Context, override: String = FontOverrides.THEME): Typeface =
+    FontManager.uiTypeface(context, this, override)
 
-    val ALL = listOf(
-        THEME to "Theme Default",
-        SANS to "Clean Sans",
-        SERIF to "Editorial Serif",
-        CONDENSED to "Swiss Condensed",
-        MONO to "Terminal Mono"
-    )
-}
+fun LauncherTheme.clockTypeface(context: Context, override: String = FontOverrides.THEME): Typeface =
+    FontManager.clockTypeface(context, this, override)
 
-object IconStyles {
-    const val THEME = "theme"
-    const val PIXEL = "pixel"
-    const val DOT_MATRIX = "dot"
-    const val LINE = "line"
-
-    val ALL = listOf(
-        THEME to "Theme Style",
-        PIXEL to "Pixel 16×16",
-        DOT_MATRIX to "Dot Matrix",
-        LINE to "Minimal Line"
-    )
-
-    fun resolve(styleId: String, theme: LauncherTheme): IconRenderMode = when (styleId) {
-        PIXEL -> IconRenderMode.PIXEL
-        DOT_MATRIX -> IconRenderMode.DOT_MATRIX
-        LINE -> IconRenderMode.LINE
-        else -> theme.iconRenderMode
-    }
-}
-
-fun LauncherTheme.uiTypeface(override: String = FontOverrides.THEME): Typeface = when (override) {
-    FontOverrides.SANS -> Typeface.create("sans-serif-light", Typeface.NORMAL)
-    FontOverrides.SERIF -> Typeface.create("serif", Typeface.NORMAL)
-    FontOverrides.CONDENSED -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
-    FontOverrides.MONO -> Typeface.MONOSPACE
-    else -> Typeface.create(uiFontFamily, uiFontStyle)
-}
-
-fun LauncherTheme.clockTypeface(override: String = FontOverrides.THEME): Typeface = when (override) {
-    FontOverrides.SANS -> Typeface.create("sans-serif-thin", Typeface.NORMAL)
-    FontOverrides.SERIF -> Typeface.create("serif", Typeface.NORMAL)
-    FontOverrides.CONDENSED -> Typeface.create("sans-serif-condensed-light", Typeface.NORMAL)
-    FontOverrides.MONO -> Typeface.create("monospace", Typeface.BOLD)
-    else -> Typeface.create(clockFontFamily, clockFontStyle)
-}
-
-fun LauncherTheme.monoTypeface(): Typeface = Typeface.MONOSPACE
+fun LauncherTheme.monoTypeface(context: Context): Typeface =
+    FontManager.monoTypeface(context)
 
 fun Context.dp(value: Int): Int = TypedValue.applyDimension(
     TypedValue.COMPLEX_UNIT_DIP,

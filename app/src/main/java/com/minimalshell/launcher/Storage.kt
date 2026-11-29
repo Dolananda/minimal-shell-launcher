@@ -25,23 +25,40 @@ class Storage(context: Context) {
     private val prefs = context.getSharedPreferences("minimalshell_prefs", Context.MODE_PRIVATE)
 
     var themeId: String
-        get() = prefs.getString("theme_id", Themes.PHOSPHOR_CRT.id) ?: Themes.PHOSPHOR_CRT.id
+        get() = prefs.getString("theme_id", Themes.NOTHING_DOT.id) ?: Themes.NOTHING_DOT.id
         set(value) = prefs.edit().putString("theme_id", value).apply()
 
     var fontOverride: String
-        get() = prefs.getString("font_override", FontOverrides.THEME) ?: FontOverrides.THEME
+        get() {
+            val raw = prefs.getString("font_override", FontOverrides.THEME) ?: FontOverrides.THEME
+            return when (raw) {
+                "sans" -> FontOverrides.OUTFIT
+                "serif" -> FontOverrides.PLAYFAIR
+                FontOverrides.THEME, FontOverrides.OUTFIT, FontOverrides.SPACE,
+                FontOverrides.PLAYFAIR, FontOverrides.MONO, FontOverrides.CONDENSED,
+                FontOverrides.PIXEL, FontOverrides.CUSTOM -> raw
+                else -> FontOverrides.THEME
+            }
+        }
         set(value) = prefs.edit().putString("font_override", value).apply()
 
     var iconStyle: String
         get() {
             val raw = prefs.getString("icon_style", IconStyles.THEME) ?: IconStyles.THEME
-            return if (raw in setOf(IconStyles.THEME, IconStyles.PIXEL, IconStyles.DOT_MATRIX, IconStyles.LINE)) {
-                raw
-            } else {
-                IconStyles.THEME
+            val valid = BuiltInIconStyle.values().map { it.id }.toSet() + IconStyles.THEME
+            return when (raw) {
+                "pixel" -> BuiltInIconStyle.PIXEL_24.id
+                "line" -> BuiltInIconStyle.OUTLINE_TILE.id
+                "dot" -> BuiltInIconStyle.MINIMAL_DOTS.id
+                in valid -> raw
+                else -> IconStyles.THEME
             }
         }
         set(value) = prefs.edit().putString("icon_style", value).apply()
+
+    var iconShape: String
+        get() = prefs.getString("icon_shape", IconShapes.THEME) ?: IconShapes.THEME
+        set(value) = prefs.edit().putString("icon_shape", value).apply()
 
     var externalIconFrame: String
         get() = prefs.getString("ext_icon_frame", IconFrameModes.FRAMELESS) ?: IconFrameModes.FRAMELESS
@@ -75,7 +92,6 @@ class Storage(context: Context) {
         get() = prefs.getLong("focus_end_time", 0L)
         set(value) = prefs.edit().putLong("focus_end_time", value).apply()
 
-    // Per-theme external icon pack package name (null/empty = Built-in pack)
     fun getThemeIconPack(themeId: String): String? {
         val map = getJsonStringMap("theme_icon_packs")
         return map[themeId]?.takeIf { it.isNotBlank() }
@@ -85,19 +101,6 @@ class Storage(context: Context) {
         val map = getJsonStringMap("theme_icon_packs")
         if (packPackage.isNullOrBlank()) map.remove(themeId) else map[themeId] = packPackage
         saveJsonStringMap("theme_icon_packs", map)
-    }
-
-    fun applyIconPackToAllThemes(packPackage: String?, tint: Boolean) {
-        val packMap = mutableMapOf<String, String>()
-        val tintMap = mutableMapOf<String, String>()
-        Themes.ALL.forEach { t ->
-            if (!packPackage.isNullOrBlank()) {
-                packMap[t.id] = packPackage
-            }
-            tintMap[t.id] = tint.toString()
-        }
-        saveJsonStringMap("theme_icon_packs", packMap)
-        saveJsonStringMap("theme_icon_tints", tintMap)
     }
 
     fun getThemeTintExternal(themeId: String): Boolean {
@@ -111,7 +114,6 @@ class Storage(context: Context) {
         saveJsonStringMap("theme_icon_tints", map)
     }
 
-    // Per-app custom external drawable overrides: key = "$packPkg|$appPkg" -> drawableName
     fun getCustomExternalIcons(): MutableMap<String, String> = getJsonStringMap("custom_ext_icons")
 
     fun setCustomExternalIcon(packPkg: String, appPkg: String, drawableName: String?) {
@@ -369,10 +371,11 @@ class Storage(context: Context) {
 
     fun exportBackupJson(): String {
         val root = JSONObject().apply {
-            put("version", 3)
+            put("version", 4)
             put("theme_id", themeId)
             put("font_override", fontOverride)
             put("icon_style", iconStyle)
+            put("icon_shape", iconShape)
             put("ext_icon_frame", externalIconFrame)
             put("clock_24h", clock24h)
             put("home_grid_columns", homeGridColumns)
@@ -399,6 +402,7 @@ class Storage(context: Context) {
         if (obj.has("theme_id")) editor.putString("theme_id", obj.getString("theme_id"))
         if (obj.has("font_override")) editor.putString("font_override", obj.getString("font_override"))
         if (obj.has("icon_style")) editor.putString("icon_style", obj.getString("icon_style"))
+        if (obj.has("icon_shape")) editor.putString("icon_shape", obj.getString("icon_shape"))
         if (obj.has("ext_icon_frame")) editor.putString("ext_icon_frame", obj.getString("ext_icon_frame"))
         if (obj.has("clock_24h")) editor.putBoolean("clock_24h", obj.getBoolean("clock_24h"))
         if (obj.has("home_grid_columns")) editor.putInt("home_grid_columns", obj.getInt("home_grid_columns"))

@@ -1,6 +1,6 @@
 # MinimalShell
 
-A lightweight, fast, distraction-free Android launcher built with pure Kotlin and zero third-party dependencies. MinimalShell pairs a clean minimalist icon grid, full Android icon pack support, and a universal command bar with digital-detox tools and visual screen-time insights.
+A lightweight, fast, distraction-free Android launcher built with pure Kotlin and zero third-party libraries. Everything you need—curated themes, studio fonts, 6 built-in minimalist icon styles, a universal command bar, and visual screen-time insights—works right out of the box with no extra downloads required.
 
 ## Features
 
@@ -10,12 +10,18 @@ A lightweight, fast, distraction-free Android launcher built with pure Kotlin an
 - **Pinned Essentials Icon Grid:** Clean 3- or 4-column icon grid. Long-press any app to **Change Icon**, reorder (**Move Earlier / Move Later**), rename, unpin, hide, or open App Info.
 - **Quick Action Chips:** One-tap shortcuts for All Apps, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
 
-### Icon Pack Support & Per-Theme Pairing
-- **Native Android Icon Packs (`appfilter.xml`):** Automatically discovers any installed icon pack (including **Arcticons**, **Lawnicons**, **Monocons**, **Delta**, **Appstract**, **Ameixa Monochrome**, **Snow**, and more) with dynamic calendar date support.
-- **Theme-Matched Auto-Tinting:** Automatically tints monochrome icon packs to match your active theme's foreground color—or disable tinting per theme for pastel/color packs like Delta and Appstract.
-- **Per-Theme Assignment:** Pair different icon packs with different themes (or apply one pack across all 8 themes in a single tap), and choose between **Floating (No Box)** or **Framed Tile** icon styling.
-- **Searchable Icon Picker:** Long-press any app → **Change Icon** to search across every icon inside your active icon pack.
-- **Built-in Fallback:** Includes a lightweight 42-icon pack (Pixel 16×16, Dot Matrix, Minimal Line) for offline use or unmapped apps.
+### Built-In Icons, Shapes & Fonts (Zero Setup Required)
+- **6 Built-In Minimalist Icon Styles** powered by bundled open-source vector art (**Arcticons** brand icons, **Lucide** category icons, and **Pixelarticons** 24×24 pixel art):
+  - **Arcticons Line** — floating crisp monotone vectors
+  - **Outline Tile** — vectors inside theme-bordered tiles
+  - **Soft Fill** — translucent accent-tinted badges with crisp foreground vectors
+  - **Sticker** — bold solid accent badges with high-contrast glyphs
+  - **Pixel 24×24** — razor-sharp retro pixel art
+  - **Minimal Dots** — serene geometric shapes per app category
+- **4 Icon Shapes:** Switch between *Theme Shape*, *Squircle*, *Circle*, and *Sharp*.
+- **Searchable Built-In Icon Picker:** Long-press any app → **Change Icon** to pick from hundreds of bundled icons without installing anything extra.
+- **6 Bundled Studio Fonts + Custom Font Import:** Ships with *Outfit*, *Space Grotesk*, *Playfair Serif*, *JetBrains Mono*, *Barlow Condensed*, and *Silkscreen Pixel*—plus import any `.ttf` or `.otf` font from your device.
+- **8 Cohesive Themes:** **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**.
 
 ### Visual Insights (`TODAY · WEEK · MONTH · YEAR`)
 Open from Settings (`⋯ → Insights`) or by typing `/insights`:
@@ -44,19 +50,17 @@ Type anywhere from Home to launch apps or execute actions without bouncing betwe
 | `= <expression>` | Inline calculator (tap `→` to copy result to clipboard) |
 | `/hub` · `/insights` · `/settings` | Jump straight to Notification Hub, Insights, or Settings |
 
-### Digital Detox & Focus
-- **4-Digit Short Pause:** Pinned essentials open instantly. Non-essential apps prompt a 3×4 keypad with a random 4-digit code to interrupt reflexive opening—never locking you out (toggleable in Settings).
+### Digital Detox, Notification Hub & Gestures
+- **4-Digit Short Pause:** Pinned essentials open instantly; non-essential apps prompt a 3×4 keypad with a random 4-digit code to interrupt reflexive opening (toggleable in Settings).
 - **Focus Mode:** Displays a subtle countdown pill under the clock and hides the Home notification badge until the session ends.
+- **Swipe Right / Left:** Open the plain-text **Notification Hub** (tap to open, long-press to dismiss or mute noisy apps) and swipe left to return Home.
+- **Swipe Up / Pull Down:** Open the A–Z App Drawer; pull down at the top of the list to focus search.
+- **Swipe Down:** Expand Android's notification shade and quick settings.
 
-### Notification Hub & Gestures
-- **Swipe Right from Home:** Opens the plain-text **Notification Hub** (tap to open, long-press to dismiss or mute noisy apps). **Swipe Left** anywhere in the Hub or Insights to return Home.
-- **Swipe Up from Home:** Opens the A–Z App Drawer with a vertical A–Z index strip. Pulling down at the top of the list focuses the search bar.
-- **Swipe Down from Home:** Expands Android's notification shade and quick settings.
-
-### Themes & Typography
-- **8 Curated Themes:** **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**.
-- **Independent Font Override:** Mix any theme with *Theme Default*, *Clean Sans*, *Editorial Serif*, *Swiss Condensed*, or *Terminal Mono*.
-
-### Privacy, Backup & Performance
+### Privacy & Backup
 - **100% Local & Offline:** No analytics, no ads, no accounts, and no background network activity.
-- **One-Tap Backup & Restore:** Export and import your layout, theme-pack pairings, custom icons, custom labels, tasks, and notes as a `.json` file from Settings.
+- **One-Tap Backup & Restore:** Export and import your layout, custom icons, custom labels, theme, tasks, and notes as a `.json` file from Settings.
+
+## Open-Source Asset Credits
+- **Icons:** [Arcticons](https://github.com/Arcticons-Team/Arcticons) (CC BY-SA 4.0), [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT), and [Lucide](https://github.com/lucide-icons/lucide) (ISC).
+- **Fonts:** [Outfit](https://fonts.google.com/specimen/Outfit), [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk), [Playfair Display](https://fonts.google.com/specimen/Playfair+Display), [JetBrains Mono](https://fonts.google.com/specimen/JetBrains+Mono), [Barlow Condensed](https://fonts.google.com/specimen/Barlow+Condensed), and [Silkscreen](https://fonts.google.com/specimen/Silkscreen) via Google Fonts (SIL Open Font License 1.1).

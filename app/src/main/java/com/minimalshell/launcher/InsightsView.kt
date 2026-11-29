@@ -45,7 +45,7 @@ class InsightsView(
         rootCol.addView(TextView(context).apply {
             text = "Loading insights..."
             textSize = 14f
-            typeface = theme.monoTypeface()
+            typeface = theme.monoTypeface(context)
             setTextColor(theme.textSecondary)
             setPadding(0, context.dp(24), 0, 0)
         })
@@ -106,7 +106,7 @@ class InsightsView(
                 text = if (snapshot.hasUsagePermission) "No app activity recorded yet."
                 else "Enable Usage Access above to see top apps."
                 textSize = 13f
-                typeface = theme.monoTypeface()
+                typeface = theme.monoTypeface(context)
                 setTextColor(theme.textSecondary)
                 setPadding(0, context.dp(4), 0, context.dp(8))
             })
@@ -147,7 +147,7 @@ class InsightsView(
         val header = TextView(context).apply {
             text = "<  Insights"
             textSize = 20f
-            typeface = currentTheme.monoTypeface()
+            typeface = currentTheme.monoTypeface(context)
             setTextColor(currentTheme.textPrimary)
             setPadding(0, 0, context.dp(12), context.dp(16))
             setOnClickListener { onClose() }
@@ -172,7 +172,7 @@ class InsightsView(
                 textSize = 11f
                 letterSpacing = 0.08f
                 gravity = Gravity.CENTER
-                typeface = if (active) Typeface.create("monospace", Typeface.BOLD) else currentTheme.monoTypeface()
+                typeface = if (active) Typeface.create("monospace", Typeface.BOLD) else currentTheme.monoTypeface(context)
                 setTextColor(if (active) currentTheme.accentText else currentTheme.textSecondary)
                 setBackgroundColor(if (active) currentTheme.accent else Color.TRANSPARENT)
                 setPadding(0, context.dp(10), 0, context.dp(10))
@@ -203,7 +203,7 @@ class InsightsView(
         card.addView(TextView(context).apply {
             text = "Grant Usage Access to display real screen time, hourly charts, and top apps."
             textSize = 13f
-            typeface = currentTheme.uiTypeface(currentFont)
+            typeface = currentTheme.uiTypeface(context, currentFont)
             setTextColor(currentTheme.textPrimary)
             setPadding(0, 0, 0, context.dp(10))
         })
@@ -254,7 +254,7 @@ class InsightsView(
             text = label
             textSize = 11f
             letterSpacing = 0.12f
-            typeface = currentTheme.monoTypeface()
+            typeface = currentTheme.monoTypeface(context)
             setTextColor(currentTheme.textSecondary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -280,7 +280,7 @@ class InsightsView(
         val tv = TextView(context).apply {
             this.text = text
             textSize = 12f
-            typeface = currentTheme.monoTypeface()
+            typeface = currentTheme.monoTypeface(context)
             setTextColor(if (isIncrease) currentTheme.textPrimary else currentTheme.accent)
             setPadding(0, context.dp(4), 0, context.dp(10))
         }
@@ -292,7 +292,7 @@ class InsightsView(
             text = title
             textSize = 11f
             letterSpacing = 0.12f
-            typeface = currentTheme.monoTypeface()
+            typeface = currentTheme.monoTypeface(context)
             setTextColor(currentTheme.textSecondary)
             setPadding(0, context.dp(16), 0, context.dp(8))
         }
@@ -315,7 +315,7 @@ class InsightsView(
             textSize = 13f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            typeface = currentTheme.monoTypeface()
+            typeface = currentTheme.monoTypeface(context)
             setTextColor(currentTheme.textPrimary)
             layoutParams = LinearLayout.LayoutParams(
                 context.dp(122),
@@ -333,7 +333,7 @@ class InsightsView(
             text = valueText
             textSize = 12f
             gravity = Gravity.END
-            typeface = currentTheme.monoTypeface()
+            typeface = currentTheme.monoTypeface(context)
             setTextColor(currentTheme.textPrimary)
             layoutParams = LinearLayout.LayoutParams(context.dp(52), ViewGroup.LayoutParams.WRAP_CONTENT)
         }

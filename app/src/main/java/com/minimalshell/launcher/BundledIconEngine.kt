@@ -170,7 +170,7 @@ class BundledIconEngine(private val context: Context) {
         drawable: Drawable,
         sizePx: Int,
         theme: LauncherTheme,
-        style: BuiltInIconStyle,
+        iconStyle: BuiltInIconStyle,
         shapeId: String
     ): Bitmap {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
@@ -181,7 +181,7 @@ class BundledIconEngine(private val context: Context) {
         val glyphColor: Int
         val innerPad: Int
 
-        when (style) {
+        when (iconStyle) {
             BuiltInIconStyle.ARCTICONS_LINE -> {
                 // Floating crisp Arcticons stroke — zero box, pure calm minimalism
                 glyphColor = theme.iconFg

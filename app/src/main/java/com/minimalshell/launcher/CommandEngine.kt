@@ -25,6 +25,7 @@ sealed class CommandAction {
     data class WebSearch(val query: String) : CommandAction()
     data class MathResult(val expression: String, val result: String) : CommandAction()
     object OpenHub : CommandAction()
+    object OpenInsights : CommandAction()
     object OpenSettings : CommandAction()
     data class IncompleteCommand(val hint: String) : CommandAction()
     data class SearchApp(val query: String) : CommandAction()
@@ -35,7 +36,7 @@ object CommandEngine {
     private val keywordPrefixes = listOf(
         "todo", "note", "timer", "alarm", "call", "msg", "wa",
         "map", "maps", "web", "focus", "pomo", "torch", "flash",
-        "wifi", "bt", "bluetooth", "dnd", "sound", "hub"
+        "wifi", "bt", "bluetooth", "dnd", "sound", "hub", "insights", "stats"
     )
 
     fun isCommandKeywordPrefix(query: String): Boolean {
@@ -54,6 +55,7 @@ object CommandEngine {
         when (lower) {
             "/settings", "/config" -> return CommandAction.OpenSettings
             "/hub", "hub" -> return CommandAction.OpenHub
+            "/insights", "insights", "/stats", "stats" -> return CommandAction.OpenInsights
             "torch", "/torch", "flash", "/flash" -> return CommandAction.ToggleTorch
             "wifi", "/wifi" -> return CommandAction.OpenQuickSetting(QuickSettingTarget.WIFI)
             "bt", "bluetooth", "/bt" -> return CommandAction.OpenQuickSetting(QuickSettingTarget.BLUETOOTH)
@@ -62,12 +64,10 @@ object CommandEngine {
             "focus stop", "focus off", "pomo stop" -> return CommandAction.StopFocus
         }
 
-        // Slash commands: never fall back to app search
         if (input.startsWith("/")) {
-            return CommandAction.IncompleteCommand("Cmd    →  /hub · /settings · /torch · /wifi · /bt · /dnd")
+            return CommandAction.IncompleteCommand("Cmd    →  /hub · /insights · /settings · /torch · /wifi · /bt")
         }
 
-        // Focus countdown: "focus 15" or "focus 45m"
         if (lowerLeading.startsWith("focus ")) {
             val rest = lowerLeading.substring(6).trim().removeSuffix("m").trim()
             val mins = rest.toIntOrNull()
@@ -78,7 +78,6 @@ object CommandEngine {
             }
         }
 
-        // To-Do: "- buy milk" or "todo buy milk"
         if (input.startsWith("-")) {
             val rest = input.substring(1).trim()
             return if (rest.isNotEmpty()) CommandAction.AddTask(rest)
@@ -90,7 +89,6 @@ object CommandEngine {
             else CommandAction.IncompleteCommand("To-Do  →  Type task text...")
         }
 
-        // Note: "# idea" or "note idea"
         if (input.startsWith("#")) {
             val rest = input.substring(1).trim()
             return if (rest.isNotEmpty()) CommandAction.AddNote(rest)
@@ -102,7 +100,6 @@ object CommandEngine {
             else CommandAction.IncompleteCommand("Note   →  Type note text...")
         }
 
-        // Timer: "!5m", "!90s", "timer 10m tea"
         if (input.startsWith("!")) {
             val rest = input.substring(1).trim()
             return parseTimer(rest)
@@ -114,14 +111,12 @@ object CommandEngine {
                 ?: CommandAction.IncompleteCommand("Timer  →  e.g. timer 10m tea")
         }
 
-        // Alarm: "alarm 7:30 wake up" or "alarm 7:30pm gym"
         if (lowerLeading.startsWith("alarm ")) {
             val rest = leadingTrimmed.substring(6).trim()
             return parseAlarm(rest)
                 ?: CommandAction.IncompleteCommand("Alarm  →  e.g. alarm 07:30 or alarm 7:30pm")
         }
 
-        // Call: "@mom" or "call mom" or "call 9876543210"
         if (input.startsWith("@")) {
             val rest = input.substring(1).trim()
             return if (rest.isNotEmpty()) CommandAction.Call(rest)
@@ -133,7 +128,6 @@ object CommandEngine {
             else CommandAction.IncompleteCommand("Call   →  Type contact name or number...")
         }
 
-        // SMS: "msg mom hello" or "msg 9876543210 hello"
         if (lowerLeading.startsWith("msg ")) {
             val rest = leadingTrimmed.substring(4).trim()
             if (rest.isEmpty()) {
@@ -147,7 +141,6 @@ object CommandEngine {
             }
         }
 
-        // WhatsApp direct chat: "wa mom on my way" or "wa 9876543210 hi"
         if (lowerLeading.startsWith("wa ")) {
             val rest = leadingTrimmed.substring(3).trim()
             if (rest.isEmpty()) {
@@ -161,7 +154,6 @@ object CommandEngine {
             }
         }
 
-        // Maps: "map bhanugudi" or "maps coffee near me"
         if (lowerLeading.startsWith("map ") || lowerLeading.startsWith("maps ")) {
             val prefixLen = if (lowerLeading.startsWith("maps ")) 5 else 4
             val rest = leadingTrimmed.substring(prefixLen).trim()
@@ -169,7 +161,6 @@ object CommandEngine {
             else CommandAction.IncompleteCommand("Map    →  Type place or address...")
         }
 
-        // Web search: "? weather" or "web weather"
         if (input.startsWith("?")) {
             val rest = input.substring(1).trim()
             return if (rest.isNotEmpty()) CommandAction.WebSearch(rest)
@@ -181,7 +172,6 @@ object CommandEngine {
             else CommandAction.IncompleteCommand("Web    →  Type search query...")
         }
 
-        // Inline calculator: "= 245 * 18"
         if (input.startsWith("=")) {
             val expr = input.substring(1).trim()
             if (expr.isEmpty()) {
@@ -228,6 +218,7 @@ object CommandEngine {
             is CommandAction.WebSearch -> "Web    →  Search \"${action.query}\""
             is CommandAction.MathResult -> "= ${action.result}   (tap → to copy)"
             is CommandAction.OpenHub -> "Hub    →  Open Notification Hub"
+            is CommandAction.OpenInsights -> "Stats  →  Open Screen Time Insights"
             is CommandAction.OpenSettings -> "System →  Open Settings"
             is CommandAction.IncompleteCommand -> action.hint
             is CommandAction.SearchApp -> null

@@ -1,21 +1,27 @@
 # MinimalShell
 
-A lightweight, fast, distraction-free Android launcher built with pure Kotlin and zero third-party dependencies. MinimalShell strips away icons, feeds, and visual clutter in favor of a calm, text-first home screen, a universal command bar, and gentle digital-detox friction.
+A lightweight, fast, distraction-free Android launcher built with pure Kotlin and zero third-party dependencies. MinimalShell pairs a clean minimalist icon grid and universal command bar with thoughtful digital-detox tools and visual screen-time insights.
 
 ## Features
 
 ### Minimal Home Screen
-- **Clean Header:** Displays the current time (tap to open alarms), date, and battery percentage.
+- **Clean Header:** Displays the current time (12h/24h, tap for alarms), date, battery percentage, notification alert badge, and a 1-tap **Insights** button.
 - **Day at a Glance:** View and check off To-Do items (tap to toggle, long-press to remove) and read quick Notes right on Home.
-- **Pinned Essentials:** One-tap access to your essential apps with custom ordering (**Move Up / Move Down**), custom renaming, and unpinning via long-press.
-- **Quick Action Chips:** Single-tap shortcuts for All Apps, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
+- **Pinned Essentials Icon Grid:** Dedicated, theme-matched minimalist icons arranged in a clean 3- or 4-column grid. Long-press any app to reorder (**Move Earlier / Move Later**), rename, unpin, hide, or open App Info.
+- **Quick Action Chips:** One-tap shortcuts for All Apps, Insights, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
+
+### Visual Insights (`TODAY · WEEK · MONTH · YEAR`)
+- **Phone Time & Hourly/Daily Charts:** Track screen time across Today, Week, Month, and Year with bar charts and comparison deltas against your usual pace.
+- **Where It Went:** Visual split between **Essentials** (pinned apps) and **Non-essential** apps.
+- **Top Apps:** Ranked horizontal breakdown with minimalist app icons and durations.
+- **Pickups & Digital Detox:** Unlocks chart with trend comparisons plus a count of **Impulses Paused** by the 4-digit keypad.
 
 ### Command Bar
-Type anywhere from Home to launch apps or execute actions without bouncing between apps. Typing a command prefix automatically suppresses app search to keep results clean.
+Type anywhere from Home to launch apps or execute actions without bouncing between apps. Typing any command prefix automatically suppresses app search to keep results focused.
 
 | Command | Action |
 | :--- | :--- |
-| `<app name>` | Search apps (with optional **Auto-Launch** on a unique match) |
+| `<app name>` | Search apps with dedicated icons (optional **Auto-Launch** on unique match) |
 | `- <task>` / `todo <task>` | Add a To-Do item to Home |
 | `# <note>` / `note <note>` | Save a quick Note on Home |
 | `!<duration> [label]` / `timer ...` | Start a timer (e.g. `!10m tea`, `!90s`) |
@@ -29,29 +35,23 @@ Type anywhere from Home to launch apps or execute actions without bouncing betwe
 | `wifi` / `bt` / `dnd` | Jump directly to Wi-Fi, Bluetooth, or Sound settings |
 | `? <query>` / `web <query>` | Search the web |
 | `= <expression>` | Inline calculator (tap `→` to copy result to clipboard) |
-| `/hub` / `/settings` | Open Notification Hub or Settings |
+| `/hub` · `/insights` · `/settings` | Jump straight to Notification Hub, Insights, or Settings |
 
 ### Digital Detox & Focus
 - **4-Digit Short Pause:** Pinned essentials open instantly. Non-essential apps prompt a 3×4 keypad with a random 4-digit code to interrupt reflexive opening—never locking you out (toggleable in Settings).
-- **Focus Mode:** Displays a subtle countdown pill under the clock and automatically hides the Home notification badge until the session ends.
-- **Today's Insights:** Local-only daily summary in Settings showing unlocks, app opens, and paused impulses.
+- **Focus Mode:** Displays a subtle countdown pill under the clock and hides the Home notification badge until the session ends.
 
-### Notification Hub
-- Swipe right from Home (or tap the alert badge) to read incoming alerts as plain text without icons or red badges.
-- Tap any alert to open it, or long-press to dismiss it or **mute noisy apps** from the Hub (unmute anytime in Settings).
+### Notification Hub & Gestures
+- **Swipe Right from Home:** Opens the plain-text **Notification Hub** (tap to open, long-press to dismiss or mute noisy apps). **Swipe Left** anywhere in the Hub or Insights to return Home.
+- **Swipe Up from Home:** Opens the A–Z App Drawer with dedicated minimalist icons and a vertical A–Z index strip. **Pull down at the top** of the app list to jump straight into the search bar.
+- **Swipe Down from Home:** Expands Android's notification shade and quick settings.
 
-### Gestures & App Drawer
-- **Swipe Up:** Fast, text-only A–Z app drawer with instant filtering, unique-match auto-launch, and a vertical A–Z index strip.
-- **Swipe Down:** Expand Android's notification shade and quick settings from Home.
-- **App Management:** Long-press any app to pin/unpin, reorder on Home, rename, hide/restore, or open App Info.
+### Themes, Fonts & Icons
+- **8 Curated Themes** with distinct typography, corner geometry, and subtle procedural backdrops: **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**.
+- **Font Style Override:** Mix any theme with *Theme Default*, *Clean Sans*, *Editorial Serif*, *Swiss Condensed*, or *Terminal Mono*.
+- **3 Icon Styles:** *Theme Duotone* (minimalist monochrome matched to your theme), *Muted Minimal*, or *Original Colors*.
 
-### High-Contrast Themes
-Switch between four built-in themes in Settings:
-- **Minimal Dark** — High-contrast black with vermilion accent
-- **Paper Light** — Clean e-ink inspired light palette
-- **Retro LCD** — Monospace 90s two-tone green
-- **Amber Terminal** — Monospace amber on black
-
-### Privacy & Performance
+### Privacy, Backup & Performance
 - **100% Local & Offline:** No analytics, no ads, no accounts, and no background network activity.
-- **Zero External Libraries:** Built strictly against the native Android SDK for instant startup, low RAM usage, and smooth scrolling on any device.
+- **One-Tap Backup & Restore:** Export and import your layout, theme, custom labels, tasks, and notes as a `.json` file from Settings.
+- **Instant Startup:** Zero third-party libraries, cached app metadata for instant cold boot, and a lightweight memory-capped icon cache.

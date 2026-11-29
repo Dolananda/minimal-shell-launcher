@@ -42,7 +42,7 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
         titleView.letterSpacing = 0.18f
         titleView.gravity = Gravity.CENTER
 
-        appView.textSize = 18f
+        appView.textSize = 17f
         appView.gravity = Gravity.CENTER
         appView.setPadding(0, context.dp(6), 0, context.dp(14))
 
@@ -80,6 +80,7 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
     fun show(
         appName: String,
         theme: LauncherTheme,
+        fontOverride: String,
         onSuccess: () -> Unit,
         onCancel: () -> Unit
     ) {
@@ -88,7 +89,7 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
         entered.clear()
         targetCode = (0..3).joinToString("") { Random.nextInt(0, 10).toString() }
 
-        applyTheme(theme)
+        applyTheme(theme, fontOverride)
         appView.text = "Enter code to open $appName"
         codeDisplay.text = targetCode
         updateDots()
@@ -103,30 +104,32 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
         if (countAsAvoided) onCancelled?.invoke()
     }
 
-    private fun applyTheme(theme: LauncherTheme) {
+    private fun applyTheme(theme: LauncherTheme, fontOverride: String) {
+        val cardRadius = minOf(theme.cornerRadiusDp, 16)
+        val keyRadius = minOf(theme.tileRadiusDp, 12)
         card.background = context.roundedDrawable(
             fillColor = theme.bg,
             strokeColor = theme.border,
-            radiusDp = if (theme.monoStyle) 4 else 16,
+            radiusDp = cardRadius,
             strokeDp = 1
         )
         titleView.setTextColor(theme.accent)
-        titleView.typeface = theme.primaryTypeface()
+        titleView.typeface = theme.monoTypeface()
         appView.setTextColor(theme.textPrimary)
-        appView.typeface = theme.primaryTypeface()
+        appView.typeface = theme.uiTypeface(fontOverride)
         codeDisplay.setTextColor(theme.textPrimary)
         codeDisplay.background = context.roundedDrawable(
             fillColor = theme.surface,
             strokeColor = theme.border,
-            radiusDp = if (theme.monoStyle) 2 else 10,
+            radiusDp = keyRadius,
             strokeDp = 1
         )
         inputDots.setTextColor(theme.accent)
         cancelHint.setTextColor(theme.textSecondary)
+        cancelHint.typeface = theme.uiTypeface(fontOverride)
 
         keypadGrid.removeAllViews()
         val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "✕")
-        val keyRadius = if (theme.monoStyle) 2 else 10
 
         keys.forEach { key ->
             val btn = TextView(context).apply {

@@ -42,6 +42,7 @@ import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
@@ -67,10 +68,13 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_CONTACTS = 101
         private const val REQ_CALL_PHONE = 102
+        private const val REQ_EXPORT_BACKUP = 103
+        private const val REQ_IMPORT_BACKUP = 104
     }
 
     private lateinit var storage: Storage
-    private var activeTheme: LauncherTheme = Themes.MINIMAL_DARK
+    private lateinit var iconCache: AppIconCache
+    private var activeTheme: LauncherTheme = Themes.PHOSPHOR_CRT
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -82,6 +86,13 @@ class MainActivity : Activity() {
     private var pendingCallNumber: String? = null
     private var lastCommandLength = 0
     private var lastDrawerQueryLength = 0
+    private var activeInsightsRange = InsightsRange.TODAY
+
+    // Drawer pull-down-at-top tracking
+    private var drawerDownX = 0f
+    private var drawerDownY = 0f
+    private var drawerWasAtTop = false
+    private var drawerPullTriggered = false
 
     // Torch state
     private var cameraManager: CameraManager? = null
@@ -111,6 +122,7 @@ class MainActivity : Activity() {
     private lateinit var homeLayer: LinearLayout
     private lateinit var drawerLayer: LinearLayout
     private lateinit var hubLayer: LinearLayout
+    private lateinit var insightsView: InsightsView
     private lateinit var settingsLayer: ScrollView
     private lateinit var keypadOverlay: KeypadOverlay
 
@@ -119,6 +131,7 @@ class MainActivity : Activity() {
     private lateinit var metaText: TextView
     private lateinit var focusPill: TextView
     private lateinit var hubBadgeBtn: TextView
+    private lateinit var insightsHeaderBtn: TextView
     private lateinit var settingsIconBtn: TextView
     private lateinit var glanceContainer: LinearLayout
     private lateinit var essentialsContainer: LinearLayout
@@ -146,7 +159,8 @@ class MainActivity : Activity() {
     // Settings UI container
     private lateinit var settingsContent: LinearLayout
 
-    private lateinit var gestureDetector: GestureDetector
+    private lateinit var homeGestureDetector: GestureDetector
+    private lateinit var overlayBackSwipeDetector: GestureDetector
 
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -164,11 +178,15 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         storage = Storage(this)
+        iconCache = AppIconCache(this)
         activeTheme = Themes.byId(storage.themeId)
+
+        // Hydrate cached apps immediately so Home renders on frame 1 after cold start
+        allApps = storage.getCachedApps()
 
         initTorch()
 
-        gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+        homeGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(
                 e1: MotionEvent?,
                 e2: MotionEvent,
@@ -194,6 +212,25 @@ class MainActivity : Activity() {
             }
         })
 
+        // Swipe left anywhere in Notification Hub or Insights to return to Home
+        overlayBackSwipeDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                if (e1 == null) return false
+                val dx = e1.x - e2.x
+                val dy = abs(e1.y - e2.y)
+                if (dx > dp(64) && dx > dy * 1.25f && velocityX < -500) {
+                    showHome()
+                    return true
+                }
+                return false
+            }
+        })
+
         buildUI()
         applyThemeToUI()
         loadInstalledApps()
@@ -207,6 +244,18 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (hubLayer.visibility == View.VISIBLE || insightsView.visibility == View.VISIBLE) {
+            if (overlayBackSwipeDetector.onTouchEvent(ev)) {
+                val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onResume() {
         super.onResume()
         updateClockAndMeta()
@@ -215,6 +264,7 @@ class MainActivity : Activity() {
         renderEssentials()
         startFocusTickerIfNeeded()
         if (hubLayer.visibility == View.VISIBLE) renderHubContent()
+        if (insightsView.visibility == View.VISIBLE) loadInsights(activeInsightsRange)
     }
 
     override fun onPause() {
@@ -233,7 +283,44 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(focusTickRunnable)
         runCatching { cameraManager?.unregisterTorchCallback(torchCallback) }
         runCatching { unregisterReceiver(systemReceiver) }
+        iconCache.shutdown()
         bgExecutor.shutdownNow()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            REQ_EXPORT_BACKUP -> {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(storage.exportBackupJson().toByteArray(Charsets.UTF_8))
+                    }
+                    Toast.makeText(this, "Backup exported successfully", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this, "Failed to export backup", Toast.LENGTH_SHORT).show()
+                }
+            }
+            REQ_IMPORT_BACKUP -> {
+                runCatching {
+                    val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    if (!json.isNullOrBlank() && storage.importBackupJson(json)) {
+                        activeTheme = Themes.byId(storage.themeId)
+                        iconCache.invalidate()
+                        applyThemeToUI()
+                        loadInstalledApps()
+                        if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
+                        Toast.makeText(this, "Backup restored", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "Invalid backup file", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure {
+                    Toast.makeText(this, "Failed to read backup file", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -280,6 +367,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             keypadOverlay.visibility == View.VISIBLE -> keypadOverlay.dismiss(countAsAvoided = true)
+            insightsView.visibility == View.VISIBLE -> showHome()
             settingsLayer.visibility == View.VISIBLE -> showHome()
             drawerLayer.visibility == View.VISIBLE -> showHome()
             hubLayer.visibility == View.VISIBLE -> showHome()
@@ -296,6 +384,7 @@ class MainActivity : Activity() {
     private fun isHomeVisible(): Boolean =
         drawerLayer.visibility != View.VISIBLE &&
             hubLayer.visibility != View.VISIBLE &&
+            insightsView.visibility != View.VISIBLE &&
             settingsLayer.visibility != View.VISIBLE &&
             keypadOverlay.visibility != View.VISIBLE
 
@@ -378,6 +467,18 @@ class MainActivity : Activity() {
         buildHomeLayer()
         buildDrawerLayer()
         buildHubLayer()
+        insightsView = InsightsView(
+            context = this,
+            iconCache = iconCache,
+            onClose = { showHome() },
+            onSelectRange = { range -> loadInsights(range) },
+            onRequestUsageAccess = {
+                safeStartActivity(
+                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                    "Open Android Settings > Usage Access"
+                )
+            }
+        )
         buildSettingsLayer()
         keypadOverlay = KeypadOverlay(this)
 
@@ -387,6 +488,7 @@ class MainActivity : Activity() {
         rootFrame.addView(homeLayer, match)
         rootFrame.addView(drawerLayer, match)
         rootFrame.addView(hubLayer, match)
+        rootFrame.addView(insightsView, match)
         rootFrame.addView(settingsLayer, match)
         rootFrame.addView(keypadOverlay, match)
 
@@ -399,7 +501,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(22), dp(20), dp(14))
         }
 
-        // Top Bar: Clock + Hub Badge + Settings button
+        // Top Bar: Clock + Hub Badge + Insights Button + Settings button
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -411,7 +513,7 @@ class MainActivity : Activity() {
         }
 
         clockText = TextView(this).apply {
-            textSize = 46f
+            textSize = 48f
             setOnClickListener {
                 runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
             }
@@ -420,7 +522,7 @@ class MainActivity : Activity() {
         metaText = TextView(this).apply {
             textSize = 13f
             setPadding(dp(2), dp(2), 0, dp(6))
-            setOnClickListener { openSettings() }
+            setOnClickListener { openInsights() }
         }
 
         focusPill = TextView(this).apply {
@@ -444,47 +546,60 @@ class MainActivity : Activity() {
         val rightActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, 0)
         }
 
         hubBadgeBtn = TextView(this).apply {
-            textSize = 12f
+            textSize = 11f
             visibility = View.GONE
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setPadding(dp(9), dp(5), dp(9), dp(5))
             setOnClickListener { openHub() }
+        }
+
+        insightsHeaderBtn = TextView(this).apply {
+            text = "▮▯▮"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            contentDescription = "Insights"
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setOnClickListener { openInsights() }
         }
 
         settingsIconBtn = TextView(this).apply {
             text = "⋯"
-            textSize = 24f
+            textSize = 22f
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(4), dp(4), dp(12))
+            setPadding(dp(10), dp(2), dp(2), dp(8))
             setOnClickListener { openSettings() }
         }
 
         rightActions.addView(hubBadgeBtn, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { rightMargin = dp(6) })
+        rightActions.addView(insightsHeaderBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(4) })
         rightActions.addView(settingsIconBtn)
 
         headerRow.addView(clockCol)
         headerRow.addView(rightActions)
         homeLayer.addView(headerRow)
 
-        // Middle Scrollable Area (Day at a Glance + Pinned Essentials)
+        // Middle Scrollable Area (Day at a Glance + Pinned Essentials Icon Grid)
         homeScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
             setOnTouchListener { _, ev ->
-                gestureDetector.onTouchEvent(ev)
+                homeGestureDetector.onTouchEvent(ev)
                 false
             }
         }
 
         val scrollInner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(16))
+            setPadding(0, dp(10), 0, dp(16))
         }
 
         glanceContainer = LinearLayout(this).apply {
@@ -493,7 +608,7 @@ class MainActivity : Activity() {
 
         essentialsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(10), 0, dp(8))
+            setPadding(0, dp(8), 0, dp(8))
         }
 
         scrollInner.addView(glanceContainer)
@@ -601,8 +716,8 @@ class MainActivity : Activity() {
         drawerLayer.addView(topRow)
 
         drawerSearchInput = EditText(this).apply {
-            hint = "Filter apps..."
-            textSize = 15f
+            hint = "Filter apps... (pull down at top to focus)"
+            textSize = 14f
             isSingleLine = true
             setPadding(dp(14), dp(10), dp(14), dp(10))
             addTextChangedListener(object : TextWatcher {
@@ -643,6 +758,10 @@ class MainActivity : Activity() {
                 drawerFilteredApps.getOrNull(position)?.let { showAppOptionsDialog(it) }
                 true
             }
+            setOnTouchListener { _, ev ->
+                handleDrawerPullToSearch(ev)
+                false
+            }
         }
 
         azStrip = LinearLayout(this).apply {
@@ -654,6 +773,38 @@ class MainActivity : Activity() {
         bodyRow.addView(drawerListView)
         bodyRow.addView(azStrip)
         drawerLayer.addView(bodyRow)
+    }
+
+    private fun handleDrawerPullToSearch(ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                drawerDownX = ev.x
+                drawerDownY = ev.y
+                drawerWasAtTop = !drawerListView.canScrollVertically(-1)
+                drawerPullTriggered = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (drawerWasAtTop && !drawerPullTriggered && !drawerListView.canScrollVertically(-1)) {
+                    val dy = ev.y - drawerDownY
+                    val dx = abs(ev.x - drawerDownX)
+                    if (dy > dp(44) && dy > dx * 1.2f) {
+                        drawerPullTriggered = true
+                        focusDrawerSearch()
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                drawerWasAtTop = false
+                drawerPullTriggered = false
+            }
+        }
+    }
+
+    private fun focusDrawerSearch() {
+        drawerSearchInput.requestFocus()
+        drawerSearchInput.setSelection(drawerSearchInput.text?.length ?: 0)
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(drawerSearchInput, InputMethodManager.SHOW_IMPLICIT)
     }
 
     private fun buildHubLayer() {
@@ -717,10 +868,13 @@ class MainActivity : Activity() {
         }
         settingsContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(28))
+            setPadding(dp(20), dp(22), dp(20), dp(32))
         }
         settingsLayer.addView(settingsContent)
     }
+
+    private fun currentUiFont(): Typeface = activeTheme.uiTypeface(storage.fontOverride)
+    private fun currentClockFont(): Typeface = activeTheme.clockTypeface(storage.fontOverride)
 
     private fun applyThemeToUI() {
         window.statusBarColor = activeTheme.bg
@@ -744,56 +898,61 @@ class MainActivity : Activity() {
             window.decorView.systemUiVisibility = flags
         }
 
-        val radius = if (activeTheme.monoStyle) 4 else 24
+        val radius = activeTheme.cornerRadiusDp
+        val pillRadius = minOf(radius + 6, 26)
         rootFrame.setBackgroundColor(activeTheme.bg)
-        homeLayer.setBackgroundColor(activeTheme.bg)
-        drawerLayer.setBackgroundColor(activeTheme.bg)
-        hubLayer.setBackgroundColor(activeTheme.bg)
-        settingsLayer.setBackgroundColor(activeTheme.bg)
+        homeLayer.background = themeBackdropDrawable(activeTheme)
+        drawerLayer.background = themeBackdropDrawable(activeTheme)
+        hubLayer.background = themeBackdropDrawable(activeTheme)
+        settingsLayer.background = themeBackdropDrawable(activeTheme)
 
         clockText.setTextColor(activeTheme.textPrimary)
-        clockText.typeface = if (activeTheme.monoStyle) Typeface.MONOSPACE
-        else Typeface.create("sans-serif-light", Typeface.NORMAL)
+        clockText.typeface = currentClockFont()
+        clockText.letterSpacing = activeTheme.clockLetterSpacing
 
         metaText.setTextColor(activeTheme.textSecondary)
-        metaText.typeface = activeTheme.primaryTypeface()
+        metaText.typeface = currentUiFont()
 
         focusPill.typeface = Typeface.MONOSPACE
         focusPill.setTextColor(activeTheme.accentText)
-        focusPill.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, if (activeTheme.monoStyle) 3 else 12, 0)
+        focusPill.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(radius, 12), 0)
 
-        hubBadgeBtn.typeface = activeTheme.primaryTypeface()
+        hubBadgeBtn.typeface = activeTheme.monoTypeface()
         hubBadgeBtn.setTextColor(activeTheme.textPrimary)
-        hubBadgeBtn.background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 3 else 12, 1)
+        hubBadgeBtn.background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(radius, 12), 1)
+
+        insightsHeaderBtn.typeface = activeTheme.monoTypeface()
+        insightsHeaderBtn.setTextColor(activeTheme.accent)
+        insightsHeaderBtn.background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(radius, 12), 1)
 
         settingsIconBtn.setTextColor(activeTheme.textSecondary)
 
         previewContainer.background = roundedDrawable(
-            activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1
+            activeTheme.surface, activeTheme.border, minOf(radius, 14), 1
         )
 
-        commandBarContainer.background = roundedDrawable(activeTheme.surface, activeTheme.border, radius, 1)
+        commandBarContainer.background = roundedDrawable(activeTheme.surface, activeTheme.border, pillRadius, 1)
         commandInput.setTextColor(activeTheme.textPrimary)
         commandInput.setHintTextColor(activeTheme.textSecondary)
-        commandInput.typeface = activeTheme.primaryTypeface()
+        commandInput.typeface = currentUiFont()
 
         updateSendButtonState(commandInput.text.isNotEmpty())
 
         drawerHeaderTitle.setTextColor(activeTheme.textSecondary)
-        drawerHeaderTitle.typeface = activeTheme.primaryTypeface()
+        drawerHeaderTitle.typeface = activeTheme.monoTypeface()
         drawerCloseBtn.setTextColor(activeTheme.textPrimary)
 
         drawerSearchInput.setTextColor(activeTheme.textPrimary)
         drawerSearchInput.setHintTextColor(activeTheme.textSecondary)
-        drawerSearchInput.typeface = activeTheme.primaryTypeface()
+        drawerSearchInput.typeface = currentUiFont()
         drawerSearchInput.background = roundedDrawable(
-            activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1
+            activeTheme.surface, activeTheme.border, minOf(radius, 14), 1
         )
 
         hubTitle.setTextColor(activeTheme.textSecondary)
-        hubTitle.typeface = activeTheme.primaryTypeface()
+        hubTitle.typeface = activeTheme.monoTypeface()
         hubClearBtn.setTextColor(activeTheme.accent)
-        hubClearBtn.typeface = activeTheme.primaryTypeface()
+        hubClearBtn.typeface = currentUiFont()
         hubCloseBtn.setTextColor(activeTheme.textPrimary)
 
         renderQuickChips()
@@ -807,7 +966,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateSendButtonState(active: Boolean) {
-        val radius = if (activeTheme.monoStyle) 4 else 18
+        val radius = minOf(activeTheme.cornerRadiusDp + 2, 18)
         if (active) {
             commandSendBtn.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, radius, 0)
             commandSendBtn.setTextColor(activeTheme.accentText)
@@ -822,6 +981,7 @@ class MainActivity : Activity() {
         val torchLabel = if (torchOn) "● Torch" else "Torch"
         val chips = listOf(
             "All Apps" to { openDrawer() },
+            "Insights" to { openInsights() },
             "Hub" to { openHub() },
             "- To-Do" to { prefillCommand("- ") },
             "# Note" to { prefillCommand("# ") },
@@ -829,13 +989,13 @@ class MainActivity : Activity() {
             torchLabel to { toggleTorch() },
             "= Calc" to { prefillCommand("= ") }
         )
-        val chipRadius = if (activeTheme.monoStyle) 3 else 14
+        val chipRadius = minOf(activeTheme.cornerRadiusDp, 14)
         chips.forEach { (label, action) ->
             val isTorchActive = label.startsWith("●")
             val tv = TextView(this).apply {
                 text = label
                 textSize = 12f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(if (isTorchActive) activeTheme.accentText else activeTheme.textSecondary)
                 background = roundedDrawable(
                     if (isTorchActive) activeTheme.accent else activeTheme.surface,
@@ -863,7 +1023,8 @@ class MainActivity : Activity() {
 
     private fun updateClockAndMeta() {
         val now = Date()
-        clockText.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+        val pattern = if (storage.clock24h) "HH:mm" else "h:mm a"
+        clockText.text = SimpleDateFormat(pattern, Locale.getDefault()).format(now)
         val dateStr = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now)
         val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -931,7 +1092,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedDrawable(
-                activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1
+                activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 14), 1
             )
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
@@ -940,7 +1101,7 @@ class MainActivity : Activity() {
             val row = TextView(this).apply {
                 text = (if (task.done) "☑  " else "☐  ") + task.text
                 textSize = 14f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(if (task.done) activeTheme.textSecondary else activeTheme.textPrimary)
                 if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
                 setPadding(0, dp(5), 0, dp(5))
@@ -962,7 +1123,7 @@ class MainActivity : Activity() {
             val row = TextView(this).apply {
                 text = "#  ${note.text}"
                 textSize = 13f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(activeTheme.textSecondary)
                 setPadding(0, dp(5), 0, dp(5))
                 setOnLongClickListener {
@@ -981,6 +1142,7 @@ class MainActivity : Activity() {
         glanceContainer.addView(card, lp)
     }
 
+    // Home Screen Essentials: Minimalist Icon Grid
     private fun renderEssentials() {
         essentialsContainer.removeAllViews()
         val pinnedPkgs = storage.getPinnedPackages()
@@ -991,7 +1153,7 @@ class MainActivity : Activity() {
             val empty = TextView(this).apply {
                 text = "Swipe up for All Apps, swipe right for Notification Hub. Long-press any app to pin essentials here."
                 textSize = 14f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(activeTheme.textSecondary)
                 setPadding(dp(2), dp(12), dp(2), dp(12))
             }
@@ -999,22 +1161,62 @@ class MainActivity : Activity() {
             return
         }
 
-        pinnedApps.forEach { app ->
-            val row = TextView(this).apply {
-                text = app.label
-                textSize = 21f
-                typeface = activeTheme.primaryTypeface()
-                setTextColor(activeTheme.textPrimary)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(2), dp(11), dp(8), dp(11))
-                setOnClickListener { launchDirectly(app) }
-                setOnLongClickListener {
-                    showAppOptionsDialog(app)
-                    true
-                }
+        val cols = storage.homeGridColumns
+        val iconSizeDp = if (cols == 3) 58 else 50
+        val style = storage.iconStyle
+        val uiFont = currentUiFont()
+
+        val rows = pinnedApps.chunked(cols)
+        rows.forEach { rowApps ->
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(10))
             }
-            essentialsContainer.addView(row)
+
+            rowApps.forEach { app ->
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(4), dp(6), dp(4), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener { launchDirectly(app) }
+                    setOnLongClickListener {
+                        showAppOptionsDialog(app)
+                        true
+                    }
+                }
+
+                val iconView = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                val iconLp = LinearLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp))
+                cell.addView(iconView, iconLp)
+                iconCache.bindIcon(iconView, app.packageName, app.activityName, iconSizeDp, activeTheme, style)
+
+                val labelView = TextView(this).apply {
+                    text = app.label
+                    textSize = 11.5f
+                    typeface = uiFont
+                    setTextColor(activeTheme.textPrimary)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(2), dp(6), dp(2), 0)
+                }
+                cell.addView(labelView, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+
+                rowLayout.addView(cell)
+            }
+
+            // Pad incomplete final row so grid columns stay strictly aligned
+            repeat(cols - rowApps.size) {
+                rowLayout.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+
+            essentialsContainer.addView(rowLayout)
         }
     }
 
@@ -1048,7 +1250,7 @@ class MainActivity : Activity() {
                     val tv = TextView(this).apply {
                         text = "$prefix  →  ${match.displayName} (${match.phoneNumber})"
                         textSize = 14f
-                        typeface = activeTheme.primaryTypeface()
+                        typeface = currentUiFont()
                         setTextColor(if (idx == 0) activeTheme.accent else activeTheme.textPrimary)
                         setPadding(dp(4), dp(5), dp(4), dp(5))
                         setOnClickListener {
@@ -1075,7 +1277,7 @@ class MainActivity : Activity() {
             val tv = TextView(this).apply {
                 text = hint
                 textSize = 14f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(if (isIncomplete) activeTheme.textSecondary else activeTheme.accent)
                 setPadding(dp(4), dp(4), dp(4), dp(4))
                 if (!isIncomplete) setOnClickListener { executeCommandInput() }
@@ -1114,26 +1316,38 @@ class MainActivity : Activity() {
             val tv = TextView(this).apply {
                 text = "No app matches \"$raw\" · Press → to search web"
                 textSize = 13f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(activeTheme.textSecondary)
                 setPadding(dp(4), dp(4), dp(4), dp(4))
             }
             previewContainer.addView(tv)
         } else {
+            val style = storage.iconStyle
             inlineMatchedApps.forEachIndexed { idx, app ->
-                val tv = TextView(this).apply {
-                    text = if (idx == 0) "▸  ${app.label}" else "   ${app.label}"
-                    textSize = 16f
-                    typeface = activeTheme.primaryTypeface()
-                    setTextColor(if (idx == 0) activeTheme.accent else activeTheme.textPrimary)
-                    setPadding(dp(4), dp(7), dp(4), dp(7))
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), dp(6), dp(4), dp(6))
                     setOnClickListener {
                         commandInput.setText("")
                         hideKeyboard()
                         requestLaunchApp(app)
                     }
                 }
-                previewContainer.addView(tv)
+                val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                row.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)).apply { rightMargin = dp(10) })
+                iconCache.bindIcon(iv, app.packageName, app.activityName, 24, activeTheme, style)
+
+                val tv = TextView(this).apply {
+                    text = app.label
+                    textSize = 15.5f
+                    typeface = currentUiFont()
+                    setTextColor(if (idx == 0) activeTheme.accent else activeTheme.textPrimary)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                row.addView(tv)
+                previewContainer.addView(row)
             }
         }
         previewContainer.visibility = View.VISIBLE
@@ -1248,6 +1462,11 @@ class MainActivity : Activity() {
                 commandInput.setText("")
                 hideKeyboard()
                 openHub()
+            }
+            is CommandAction.OpenInsights -> {
+                commandInput.setText("")
+                hideKeyboard()
+                openInsights()
             }
             is CommandAction.OpenSettings -> {
                 commandInput.setText("")
@@ -1398,10 +1617,7 @@ class MainActivity : Activity() {
     private fun placeDirectCall(number: String) {
         val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(number)}"))
         runCatching { startActivity(callIntent) }
-            .onFailure {
-                // Emergency numbers or carrier restrictions require the dialer UI
-                openDialer(number)
-            }
+            .onFailure { openDialer(number) }
     }
 
     private fun openDialer(number: String) {
@@ -1438,8 +1654,10 @@ class MainActivity : Activity() {
                 .distinctBy { it.packageName }
                 .sortedBy { it.label.lowercase(Locale.US) }
 
+            storage.saveCachedApps(list)
+
             if (!storage.seededDefaults && list.isNotEmpty()) {
-                val preferredKeywords = listOf("phone", "dialer", "messages", "whatsapp", "camera", "maps")
+                val preferredKeywords = listOf("phone", "dialer", "messages", "whatsapp", "camera", "maps", "clock", "settings")
                 val seeds = mutableListOf<String>()
                 for (kw in preferredKeywords) {
                     val found = list.firstOrNull {
@@ -1447,7 +1665,7 @@ class MainActivity : Activity() {
                             it.packageName.lowercase(Locale.US).contains(kw)
                     }
                     if (found != null && found.packageName !in seeds) seeds.add(found.packageName)
-                    if (seeds.size >= 5) break
+                    if (seeds.size >= 8) break
                 }
                 if (seeds.isNotEmpty()) storage.savePinnedPackages(seeds)
                 storage.seededDefaults = true
@@ -1460,6 +1678,8 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    private class DrawerHolder(val icon: ImageView, val label: TextView, val pinDot: TextView)
 
     private fun refreshDrawerList(filter: String, allowAutoLaunch: Boolean = false) {
         val q = filter.trim().lowercase(Locale.US)
@@ -1483,20 +1703,51 @@ class MainActivity : Activity() {
         }
 
         val pinned = storage.getPinnedPackages().toSet()
+        val style = storage.iconStyle
+        val uiFont = currentUiFont()
 
         drawerAdapter = object : ArrayAdapter<AppEntry>(this, 0, drawerFilteredApps) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
-                    textSize = 18f
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(dp(4), dp(11), dp(8), dp(11))
+                val row: LinearLayout
+                val holder: DrawerHolder
+                if (convertView is LinearLayout && convertView.tag is DrawerHolder) {
+                    row = convertView
+                    holder = convertView.tag as DrawerHolder
+                } else {
+                    row = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(4), dp(8), dp(8), dp(8))
+                    }
+                    val iv = ImageView(this@MainActivity).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+                    val tv = TextView(this@MainActivity).apply {
+                        textSize = 16.5f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    val dot = TextView(this@MainActivity).apply {
+                        text = "•"
+                        textSize = 16f
+                        setPadding(dp(6), 0, dp(4), 0)
+                    }
+                    row.addView(iv, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(12) })
+                    row.addView(tv)
+                    row.addView(dot)
+                    holder = DrawerHolder(iv, tv, dot)
+                    row.tag = holder
                 }
+
                 val item = drawerFilteredApps[position]
-                tv.typeface = activeTheme.primaryTypeface()
-                tv.setTextColor(activeTheme.textPrimary)
-                tv.text = if (item.packageName in pinned) "•  ${item.label}" else item.label
-                return tv
+                holder.label.typeface = uiFont
+                holder.label.setTextColor(activeTheme.textPrimary)
+                holder.label.text = item.label
+                holder.pinDot.setTextColor(activeTheme.accent)
+                holder.pinDot.visibility = if (item.packageName in pinned) View.VISIBLE else View.GONE
+                iconCache.bindIcon(holder.icon, item.packageName, item.activityName, 34, activeTheme, style)
+                return row
             }
         }
         drawerListView.adapter = drawerAdapter
@@ -1539,13 +1790,13 @@ class MainActivity : Activity() {
         if (!NotificationHubService.isPermissionGranted(this)) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1)
+                background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 14), 1)
                 setPadding(dp(16), dp(16), dp(16), dp(16))
             }
             card.addView(TextView(this).apply {
                 text = "Read notifications here as calm plain text — without opening distracting apps."
                 textSize = 14f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(activeTheme.textPrimary)
                 setPadding(0, 0, 0, dp(14))
             })
@@ -1553,9 +1804,9 @@ class MainActivity : Activity() {
                 text = "Enable Notification Access"
                 textSize = 14f
                 gravity = Gravity.CENTER
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(activeTheme.accentText)
-                background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, if (activeTheme.monoStyle) 4 else 12, 0)
+                background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(activeTheme.cornerRadiusDp, 12), 0)
                 setPadding(dp(14), dp(11), dp(14), dp(11))
                 setOnClickListener {
                     safeStartActivity(
@@ -1573,7 +1824,7 @@ class MainActivity : Activity() {
             val banner = TextView(this).apply {
                 text = "Focus mode active — alert badge hidden on Home"
                 textSize = 12f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(activeTheme.textSecondary)
                 setPadding(dp(2), 0, dp(2), dp(12))
             }
@@ -1586,9 +1837,9 @@ class MainActivity : Activity() {
 
         if (entries.isEmpty()) {
             hubListContainer.addView(TextView(this).apply {
-                text = "All clear. Nothing demanding your attention."
+                text = "All clear. Swipe left to return home."
                 textSize = 15f
-                typeface = activeTheme.primaryTypeface()
+                typeface = currentUiFont()
                 setTextColor(activeTheme.textSecondary)
                 setPadding(dp(2), dp(24), dp(2), dp(12))
             })
@@ -1598,7 +1849,7 @@ class MainActivity : Activity() {
         entries.forEach { entry ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 14, 1)
+                background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 14), 1)
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 setOnClickListener {
                     val sent = runCatching {
@@ -1627,7 +1878,7 @@ class MainActivity : Activity() {
                 text = "${entry.appLabel.uppercase(Locale.US)}  ·  $relTime"
                 textSize = 11f
                 letterSpacing = 0.08f
-                typeface = activeTheme.primaryTypeface()
+                typeface = activeTheme.monoTypeface()
                 setTextColor(activeTheme.accent)
             })
 
@@ -1635,7 +1886,7 @@ class MainActivity : Activity() {
                 card.addView(TextView(this).apply {
                     text = entry.title
                     textSize = 15f
-                    typeface = activeTheme.primaryTypeface()
+                    typeface = currentUiFont()
                     setTextColor(activeTheme.textPrimary)
                     setPadding(0, dp(4), 0, 0)
                 })
@@ -1647,7 +1898,7 @@ class MainActivity : Activity() {
                     textSize = 13f
                     maxLines = 3
                     ellipsize = TextUtils.TruncateAt.END
-                    typeface = activeTheme.primaryTypeface()
+                    typeface = currentUiFont()
                     setTextColor(activeTheme.textSecondary)
                     setPadding(0, dp(3), 0, 0)
                 })
@@ -1683,6 +1934,29 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun openInsights() {
+        hideKeyboard()
+        insightsView.visibility = View.VISIBLE
+        drawerLayer.visibility = View.GONE
+        hubLayer.visibility = View.GONE
+        settingsLayer.visibility = View.GONE
+        loadInsights(activeInsightsRange)
+    }
+
+    private fun loadInsights(range: InsightsRange) {
+        activeInsightsRange = range
+        insightsView.renderLoading(activeTheme, storage.fontOverride, storage.iconStyle, range)
+        val appsSnapshot = allApps
+        bgExecutor.execute {
+            val data = InsightsEngine.compute(this, storage, appsSnapshot, range)
+            mainHandler.post {
+                if (insightsView.visibility == View.VISIBLE && activeInsightsRange == range) {
+                    insightsView.render(data, activeTheme, storage.fontOverride, storage.iconStyle)
+                }
+            }
+        }
+    }
+
     private fun requestLaunchApp(app: AppEntry) {
         val isEssential = app.packageName in storage.getPinnedPackages()
         if (!storage.frictionEnabled || isEssential) {
@@ -1692,6 +1966,7 @@ class MainActivity : Activity() {
             keypadOverlay.show(
                 appName = app.label,
                 theme = activeTheme,
+                fontOverride = storage.fontOverride,
                 onSuccess = { launchDirectly(app) },
                 onCancel = { storage.incrementPausedAvoided() }
             )
@@ -1716,14 +1991,14 @@ class MainActivity : Activity() {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (isPinned) {
             if (pinnedIdx > 0) {
-                actions.add("Move Up" to {
+                actions.add("Move Earlier" to {
                     Collections.swap(pinned, pinnedIdx, pinnedIdx - 1)
                     storage.savePinnedPackages(pinned)
                     renderEssentials()
                 })
             }
             if (pinnedIdx < pinned.lastIndex) {
-                actions.add("Move Down" to {
+                actions.add("Move Later" to {
                     Collections.swap(pinned, pinnedIdx, pinnedIdx + 1)
                     storage.savePinnedPackages(pinned)
                     renderEssentials()
@@ -1803,6 +2078,7 @@ class MainActivity : Activity() {
         refreshDrawerList("")
         drawerLayer.visibility = View.VISIBLE
         hubLayer.visibility = View.GONE
+        insightsView.visibility = View.GONE
         settingsLayer.visibility = View.GONE
     }
 
@@ -1811,6 +2087,7 @@ class MainActivity : Activity() {
         renderHubContent()
         hubLayer.visibility = View.VISIBLE
         drawerLayer.visibility = View.GONE
+        insightsView.visibility = View.GONE
         settingsLayer.visibility = View.GONE
     }
 
@@ -1820,12 +2097,14 @@ class MainActivity : Activity() {
         settingsLayer.visibility = View.VISIBLE
         drawerLayer.visibility = View.GONE
         hubLayer.visibility = View.GONE
+        insightsView.visibility = View.GONE
     }
 
     private fun showHome() {
         hideKeyboard()
         drawerLayer.visibility = View.GONE
         hubLayer.visibility = View.GONE
+        insightsView.visibility = View.GONE
         settingsLayer.visibility = View.GONE
         keypadOverlay.dismiss(countAsAvoided = false)
         renderGlance()
@@ -1853,13 +2132,13 @@ class MainActivity : Activity() {
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(14))
         }
         topRow.addView(TextView(this).apply {
             text = "MINIMALSHELL SETTINGS"
             textSize = 13f
             letterSpacing = 0.16f
-            typeface = activeTheme.primaryTypeface()
+            typeface = activeTheme.monoTypeface()
             setTextColor(activeTheme.textSecondary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -1872,17 +2151,134 @@ class MainActivity : Activity() {
         })
         settingsContent.addView(topRow)
 
-        addSectionTitle("TODAY'S INSIGHTS")
-        settingsContent.addView(TextView(this).apply {
-            text = "Unlocks: ${storage.getUnlocksToday()}   ·   App opens: ${storage.getLaunchesToday()}\nImpulses paused: ${storage.getAvoidedToday()}"
+        // Insights Button (replaces plain text summary)
+        val insightsBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(activeTheme.cornerRadiusDp, 12), 0)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setOnClickListener { openInsights() }
+        }
+        insightsBtn.addView(TextView(this).apply {
+            text = "▮▯▮  Open Insights  (Screen Time & Pickups)"
             textSize = 14f
-            typeface = activeTheme.primaryTypeface()
-            setTextColor(activeTheme.textPrimary)
-            setLineSpacing(dp(4).toFloat(), 1f)
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            typeface = Typeface.create("monospace", Typeface.BOLD)
+            setTextColor(activeTheme.accentText)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        insightsBtn.addView(TextView(this).apply {
+            text = "→"
+            textSize = 16f
+            setTextColor(activeTheme.accentText)
+        })
+        settingsContent.addView(insightsBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(4) })
+
+        // Theme Picker with Swatches + Live Typeface Previews
+        addSectionTitle("THEMES")
+        Themes.ALL.forEach { t ->
+            val selected = t.id == activeTheme.id
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedDrawable(
+                    activeTheme.surface,
+                    if (selected) activeTheme.accent else activeTheme.border,
+                    minOf(activeTheme.cornerRadiusDp, 12),
+                    if (selected) 2 else 1
+                )
+                setPadding(dp(12), dp(10), dp(14), dp(10))
+                setOnClickListener {
+                    storage.themeId = t.id
+                    activeTheme = t
+                    iconCache.invalidate()
+                    applyThemeToUI()
+                    renderSettingsScreen()
+                }
+            }
+
+            // Mini color swatch box showing the theme's own palette
+            val swatch = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                background = roundedDrawable(t.bg, t.border, minOf(t.cornerRadiusDp, 8), 1)
+                setPadding(dp(5), dp(5), dp(5), dp(5))
+            }
+            swatch.addView(View(this).apply {
+                background = roundedDrawable(t.accent, Color.TRANSPARENT, 6, 0)
+            }, LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(4) })
+            swatch.addView(View(this).apply {
+                background = roundedDrawable(t.textPrimary, Color.TRANSPARENT, 6, 0)
+            }, LinearLayout.LayoutParams(dp(12), dp(12)))
+
+            card.addView(swatch, LinearLayout.LayoutParams(dp(42), dp(28)).apply { rightMargin = dp(12) })
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textCol.addView(TextView(this).apply {
+                text = t.label
+                textSize = 15f
+                typeface = t.uiTypeface(FontOverrides.THEME)
+                setTextColor(if (selected) activeTheme.accent else activeTheme.textPrimary)
+            })
+            textCol.addView(TextView(this).apply {
+                text = t.subtitle
+                textSize = 11.5f
+                typeface = activeTheme.monoTypeface()
+                setTextColor(activeTheme.textSecondary)
+            })
+            card.addView(textCol)
+
+            if (selected) {
+                card.addView(TextView(this).apply {
+                    text = "●"
+                    textSize = 14f
+                    setTextColor(activeTheme.accent)
+                })
+            }
+
+            settingsContent.addView(card, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) })
+        }
+
+        // Typography Override
+        addSectionTitle("FONT STYLE")
+        settingsContent.addView(makeChipSelectorRow(FontOverrides.ALL, storage.fontOverride) { id ->
+            storage.fontOverride = id
+            applyThemeToUI()
+            renderSettingsScreen()
         })
 
+        // App Icon Style
+        addSectionTitle("APP ICON STYLE")
+        settingsContent.addView(makeChipSelectorRow(IconStyles.ALL, storage.iconStyle) { id ->
+            storage.iconStyle = id
+            iconCache.invalidate()
+            applyThemeToUI()
+            renderSettingsScreen()
+        })
+
+        // Home Grid & Clock
+        addSectionTitle("HOME LAYOUT")
+        val gridColsOpts = listOf("4" to "4 Columns", "3" to "3 Columns")
+        settingsContent.addView(makeChipSelectorRow(gridColsOpts, storage.homeGridColumns.toString()) { id ->
+            storage.homeGridColumns = id.toIntOrNull() ?: 4
+            renderEssentials()
+            renderSettingsScreen()
+        })
+        settingsContent.addView(makeToggleRow(
+            "24-hour clock format",
+            storage.clock24h
+        ) { checked ->
+            storage.clock24h = checked
+            updateClockAndMeta()
+        })
+
+        // Behavior & Detox
         addSectionTitle("BEHAVIOR & DETOX")
         settingsContent.addView(makeToggleRow(
             "4-digit pause on non-essential apps",
@@ -1905,7 +2301,17 @@ class MainActivity : Activity() {
             }
         })
 
+        // Permissions
         addSectionTitle("PERMISSIONS")
+        val usageGranted = InsightsEngine.hasUsagePermission(this)
+        settingsContent.addView(makeSettingsActionRow(
+            if (usageGranted) "Usage Access (Insights)  ·  Enabled" else "Enable Usage Access for Insights"
+        ) {
+            safeStartActivity(
+                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                "Open Android Settings > Usage Access"
+            )
+        })
         val notifGranted = NotificationHubService.isPermissionGranted(this)
         settingsContent.addView(makeSettingsActionRow(
             if (notifGranted) "Notification Hub  ·  Enabled" else "Enable Notification Hub Access"
@@ -1926,34 +2332,6 @@ class MainActivity : Activity() {
             }
         })
 
-        addSectionTitle("DISPLAY THEME")
-        Themes.ALL.forEach { t ->
-            val selected = t.id == activeTheme.id
-            val btn = TextView(this).apply {
-                text = (if (selected) "●  " else "○  ") + t.label
-                textSize = 15f
-                typeface = activeTheme.primaryTypeface()
-                setTextColor(if (selected) activeTheme.accent else activeTheme.textPrimary)
-                background = roundedDrawable(
-                    activeTheme.surface,
-                    if (selected) activeTheme.accent else activeTheme.border,
-                    if (activeTheme.monoStyle) 4 else 12,
-                    1
-                )
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                setOnClickListener {
-                    storage.themeId = t.id
-                    activeTheme = t
-                    applyThemeToUI()
-                    renderSettingsScreen()
-                }
-            }
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-            settingsContent.addView(btn, lp)
-        }
-
         val appMap = allApps.associateBy { it.packageName }
 
         val mutedPkgs = storage.getMutedHubPackages()
@@ -1964,7 +2342,7 @@ class MainActivity : Activity() {
                 settingsContent.addView(TextView(this).apply {
                     text = "Unmute  $label"
                     textSize = 14f
-                    typeface = activeTheme.primaryTypeface()
+                    typeface = currentUiFont()
                     setTextColor(activeTheme.textPrimary)
                     setPadding(dp(4), dp(8), dp(4), dp(8))
                     setOnClickListener {
@@ -1985,7 +2363,7 @@ class MainActivity : Activity() {
                 settingsContent.addView(TextView(this).apply {
                     text = "Restore  $label"
                     textSize = 14f
-                    typeface = activeTheme.primaryTypeface()
+                    typeface = currentUiFont()
                     setTextColor(activeTheme.textPrimary)
                     setPadding(dp(4), dp(8), dp(4), dp(8))
                     setOnClickListener {
@@ -1998,14 +2376,43 @@ class MainActivity : Activity() {
             }
         }
 
+        // Backup & Restore
+        addSectionTitle("BACKUP & RESTORE")
+        val backupRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        backupRow.addView(makeHalfButton("Export .json") {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "minimalshell-backup.json")
+            }
+            runCatching {
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_EXPORT_BACKUP)
+            }.onFailure { Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
+
+        backupRow.addView(makeHalfButton("Import .json") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            runCatching {
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_IMPORT_BACKUP)
+            }.onFailure { Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        settingsContent.addView(backupRow)
+
         addSectionTitle("LAUNCHER")
         settingsContent.addView(TextView(this).apply {
             text = "Set / Switch Default Home App"
             textSize = 15f
             gravity = Gravity.CENTER
-            typeface = activeTheme.primaryTypeface()
+            typeface = currentUiFont()
             setTextColor(activeTheme.accentText)
-            background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, if (activeTheme.monoStyle) 4 else 12, 0)
+            background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(activeTheme.cornerRadiusDp, 12), 0)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             setOnClickListener {
                 safeStartActivity(Intent(Settings.ACTION_HOME_SETTINGS), "Open Android Settings > Default Apps")
@@ -2028,28 +2435,76 @@ class MainActivity : Activity() {
                 wifi / bt / dnd  → Quick system settings
                 ? query          → Web Search
                 = 245 * 18       → Calc (tap → to copy)
-                /hub             → Notification Hub
+                /hub · /insights → Notification Hub / Insights
             """.trimIndent()
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextColor(activeTheme.textSecondary)
             setLineSpacing(dp(4).toFloat(), 1f)
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         })
+    }
+
+    private fun makeChipSelectorRow(
+        options: List<Pair<String, String>>,
+        selectedId: String,
+        onSelect: (String) -> Unit
+    ): View {
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(2), 0, dp(6))
+        }
+        val r = minOf(activeTheme.cornerRadiusDp, 12)
+        options.forEach { (id, label) ->
+            val selected = id == selectedId
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 12.5f
+                typeface = currentUiFont()
+                setTextColor(if (selected) activeTheme.accentText else activeTheme.textPrimary)
+                background = roundedDrawable(
+                    if (selected) activeTheme.accent else activeTheme.surface,
+                    if (selected) Color.TRANSPARENT else activeTheme.border,
+                    r,
+                    if (selected) 0 else 1
+                )
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener { onSelect(id) }
+            }
+            row.addView(tv, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(8) })
+        }
+        scroll.addView(row)
+        return scroll
+    }
+
+    private fun makeHalfButton(label: String, onClick: () -> Unit): View = TextView(this).apply {
+        text = label
+        textSize = 13.5f
+        gravity = Gravity.CENTER
+        typeface = currentUiFont()
+        setTextColor(activeTheme.textPrimary)
+        background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        setOnClickListener { onClick() }
     }
 
     private fun makeToggleRow(label: String, initialValue: Boolean, onToggle: (Boolean) -> Unit): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         row.addView(TextView(this).apply {
             text = label
             textSize = 14f
-            typeface = activeTheme.primaryTypeface()
+            typeface = currentUiFont()
             setTextColor(activeTheme.textPrimary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -2067,9 +2522,9 @@ class MainActivity : Activity() {
         val tv = TextView(this).apply {
             text = label
             textSize = 14f
-            typeface = activeTheme.primaryTypeface()
+            typeface = currentUiFont()
             setTextColor(activeTheme.textPrimary)
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             setOnClickListener { onClick() }
         }
@@ -2084,7 +2539,7 @@ class MainActivity : Activity() {
             text = title
             textSize = 11f
             letterSpacing = 0.14f
-            typeface = activeTheme.primaryTypeface()
+            typeface = activeTheme.monoTypeface()
             setTextColor(activeTheme.textSecondary)
             setPadding(dp(2), dp(18), 0, dp(8))
         })
@@ -2098,6 +2553,8 @@ class MainActivity : Activity() {
     private fun hideKeyboard() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(commandInput.windowToken, 0)
+        imm.hideSoftInputFromWindow(drawerSearchInput.windowToken, 0)
         commandInput.clearFocus()
+        drawerSearchInput.clearFocus()
     }
 }

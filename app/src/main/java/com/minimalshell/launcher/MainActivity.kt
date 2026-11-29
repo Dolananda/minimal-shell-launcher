@@ -49,9 +49,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -148,6 +146,7 @@ class MainActivity : Activity() {
     private lateinit var settingsLayer: ScrollView
     private lateinit var themedSheetOverlay: ThemedSheetOverlay
     private lateinit var keypadOverlay: KeypadOverlay
+    private lateinit var themedToastOverlay: ThemedToastOverlay
 
     // Dynamic system bar / notch / IME insets (API 30+ edge-to-edge)
     private var insetLeftPx = 0
@@ -188,8 +187,8 @@ class MainActivity : Activity() {
 
     // Notification Hub UI components
     private lateinit var hubTitle: TextView
-    private lateinit var hubClearBtn: TextView
-    private lateinit var hubCloseBtn: TextView
+    private lateinit var hubBottomBar: LinearLayout
+    private lateinit var hubClearAllBtn: TextView
     private lateinit var hubListContainer: LinearLayout
 
     // Settings UI container
@@ -382,9 +381,9 @@ class MainActivity : Activity() {
                     contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(storage.exportBackupJson().toByteArray(Charsets.UTF_8))
                     }
-                    Toast.makeText(this, "Backup exported successfully", Toast.LENGTH_SHORT).show()
+                    showToast("Backup exported successfully")
                 }.onFailure {
-                    Toast.makeText(this, "Failed to export backup", Toast.LENGTH_SHORT).show()
+                    showToast("Failed to export backup")
                 }
             }
             REQ_IMPORT_BACKUP -> {
@@ -397,12 +396,12 @@ class MainActivity : Activity() {
                         preloadActiveIconPack()
                         loadInstalledApps()
                         if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
-                        Toast.makeText(this, "Backup restored", Toast.LENGTH_SHORT).show()
+                        showToast("Backup restored")
                     } else {
-                        Toast.makeText(this, "Invalid backup file", Toast.LENGTH_SHORT).show()
+                        showToast("Invalid backup file")
                     }
                 }.onFailure {
-                    Toast.makeText(this, "Failed to read backup file", Toast.LENGTH_SHORT).show()
+                    showToast("Failed to read backup file")
                 }
             }
             REQ_IMPORT_FONT -> {
@@ -418,14 +417,14 @@ class MainActivity : Activity() {
                         storage.fontOverride = FontOverrides.CUSTOM
                         applyThemeToUI()
                         if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
-                        Toast.makeText(this, "Custom font applied", Toast.LENGTH_SHORT).show()
+                        showToast("Custom font applied")
                     } else {
                         dest.delete()
-                        Toast.makeText(this, "Invalid font file (.ttf or .otf required)", Toast.LENGTH_SHORT).show()
+                        showToast("Invalid font file (.ttf or .otf required)")
                     }
                 }.onFailure {
                     FontManager.customFontFile(this).delete()
-                    Toast.makeText(this, "Could not load font (.ttf or .otf required)", Toast.LENGTH_SHORT).show()
+                    showToast("Could not load font (.ttf or .otf required)")
                 }
             }
         }
@@ -450,7 +449,7 @@ class MainActivity : Activity() {
                         else -> {}
                     }
                 } else if (!granted) {
-                    Toast.makeText(this, "Contacts permission denied — use phone numbers directly", Toast.LENGTH_SHORT).show()
+                    showToast("Contacts permission denied — use phone numbers directly")
                 }
             }
             REQ_CALL_PHONE -> {
@@ -461,7 +460,7 @@ class MainActivity : Activity() {
                     if (granted) {
                         placeDirectCall(number)
                     } else {
-                        Toast.makeText(this, "Call permission denied — opening dialer instead", Toast.LENGTH_SHORT).show()
+                        showToast("Call permission denied — opening dialer instead")
                         openDialer(number)
                     }
                 } else if (settingsLayer.visibility == View.VISIBLE) {
@@ -565,7 +564,7 @@ class MainActivity : Activity() {
         val cm = cameraManager
         val id = torchCameraId
         if (cm == null || id == null) {
-            Toast.makeText(this, "Flashlight unavailable", Toast.LENGTH_SHORT).show()
+            showToast("Flashlight unavailable")
             return
         }
         runCatching {
@@ -573,7 +572,7 @@ class MainActivity : Activity() {
             torchOn = !torchOn
             renderQuickChips()
         }.onFailure {
-            Toast.makeText(this, "Could not toggle flashlight", Toast.LENGTH_SHORT).show()
+            showToast("Could not toggle flashlight")
         }
     }
 
@@ -633,6 +632,7 @@ class MainActivity : Activity() {
         buildSettingsLayer()
         themedSheetOverlay = ThemedSheetOverlay(this)
         keypadOverlay = KeypadOverlay(this)
+        themedToastOverlay = ThemedToastOverlay(this)
 
         val match = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -645,6 +645,7 @@ class MainActivity : Activity() {
         rootFrame.addView(settingsLayer, match)
         rootFrame.addView(themedSheetOverlay, match)
         rootFrame.addView(keypadOverlay, match)
+        rootFrame.addView(themedToastOverlay, match)
 
         setContentView(rootFrame)
     }
@@ -700,6 +701,7 @@ class MainActivity : Activity() {
         )
         themedSheetOverlay.setSystemInsets(insetLeftPx, insetRightPx, insetImeBottomPx)
         keypadOverlay.setPadding(insetLeftPx, insetTopPx, insetRightPx, insetBottomPx)
+        themedToastOverlay.setSystemInsets(insetLeftPx, insetRightPx, insetImeBottomPx)
     }
 
     private fun buildHomeLayer() {
@@ -739,7 +741,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 storage.focusEndTimeMillis = 0L
                 updateFocusPill()
-                Toast.makeText(this@MainActivity, "Focus session stopped", Toast.LENGTH_SHORT).show()
+                showToast("Focus session stopped")
             }
         }
 
@@ -1084,18 +1086,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        hubClearBtn = TextView(this).apply {
-            text = "Clear"
-            textSize = 13f
-            setPadding(dp(10), dp(6), dp(4), dp(6))
-            setOnClickListener {
-                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                NotificationHubService.clearAll(storage.getMutedHubPackages())
-            }
-        }
-
         topRow.addView(hubTitle)
-        topRow.addView(hubClearBtn)
         hubLayer.addView(topRow)
 
         val scroll = ScrollView(this).apply {
@@ -1114,23 +1105,26 @@ class MainActivity : Activity() {
         scroll.addView(hubListContainer)
         hubLayer.addView(scroll)
 
-        // Bottom-centered close button for effortless one-handed thumb reach
-        val bottomBar = LinearLayout(this).apply {
+        // Bottom-centered clear-all button — shown only when notifications are present
+        hubBottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            visibility = View.GONE
             setPadding(0, dp(12), 0, dp(4))
         }
-        hubCloseBtn = TextView(this).apply {
+        hubClearAllBtn = TextView(this).apply {
             text = "✕"
             textSize = 19f
             gravity = Gravity.CENTER
+            contentDescription = "Clear all notifications"
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                showHome()
+                NotificationHubService.clearAll(storage.getMutedHubPackages())
+                showToast("Notifications cleared")
             }
         }
-        bottomBar.addView(hubCloseBtn, LinearLayout.LayoutParams(dp(52), dp(52)))
-        hubLayer.addView(bottomBar)
+        hubBottomBar.addView(hubClearAllBtn, LinearLayout.LayoutParams(dp(52), dp(52)))
+        hubLayer.addView(hubBottomBar)
     }
 
     private fun buildSettingsLayer() {
@@ -1227,10 +1221,8 @@ class MainActivity : Activity() {
 
         hubTitle.setTextColor(activeTheme.textSecondary)
         hubTitle.typeface = currentMonoFont()
-        hubClearBtn.setTextColor(activeTheme.accent)
-        hubClearBtn.typeface = currentMonoBoldFont()
-        hubCloseBtn.setTextColor(activeTheme.textPrimary)
-        hubCloseBtn.background = themeCardDrawable(activeTheme, radiusDp = if (activeTheme.cornerRadiusDp == 0) 0 else 26)
+        hubClearAllBtn.setTextColor(activeTheme.textPrimary)
+        hubClearAllBtn.background = themeCardDrawable(activeTheme, radiusDp = if (activeTheme.cornerRadiusDp == 0) 0 else 26)
 
         rearrangeBanner.background = roundedDrawable(
             activeTheme.surface, activeTheme.accent, minOf(radius, 12), 1
@@ -1352,7 +1344,7 @@ class MainActivity : Activity() {
         storage.focusEndTimeMillis = System.currentTimeMillis() + minutes * 60_000L
         startFocusTickerIfNeeded()
         updateHubBadge()
-        Toast.makeText(this, "Focus timer started (${minutes}m) — Hub silenced", Toast.LENGTH_SHORT).show()
+        showToast("Focus timer started (${minutes}m) — Hub silenced")
     }
 
     private fun startFocusTickerIfNeeded() {
@@ -1376,7 +1368,7 @@ class MainActivity : Activity() {
             focusPill.visibility = View.GONE
             updateHubBadge()
             rootFrame.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            Toast.makeText(this, "Focus session complete", Toast.LENGTH_LONG).show()
+            showToast("Focus session complete", durationMs = 3400L)
             return
         }
         val totalSecs = (remMs / 1000L).toInt()
@@ -1606,9 +1598,15 @@ class MainActivity : Activity() {
                     setPadding(0, dp(4), 0, dp(4))
                     setOnLongClickListener {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        storage.deleteNote(note.id)
+                        val removedNote = note
+                        storage.deleteNote(removedNote.id)
                         renderGlance()
-                        Toast.makeText(this@MainActivity, "Note removed", Toast.LENGTH_SHORT).show()
+                        showToast("Note removed", actionLabel = "UNDO") {
+                            val current = storage.getNotes()
+                            current.add(0, removedNote)
+                            storage.saveNotes(current)
+                            renderGlance()
+                        }
                         true
                     }
                 }
@@ -1843,7 +1841,7 @@ class MainActivity : Activity() {
                         parsedSched.allDay,
                         storage.clock24h
                     )
-                    Toast.makeText(this, "Scheduled for $whenStr", Toast.LENGTH_SHORT).show()
+                    showToast("Scheduled for $whenStr")
                 }
             }
             is CommandAction.AddNote -> {
@@ -1872,7 +1870,7 @@ class MainActivity : Activity() {
                 commandInput.setText("")
                 hideKeyboard()
                 updateFocusPill()
-                Toast.makeText(this, "Focus timer stopped", Toast.LENGTH_SHORT).show()
+                showToast("Focus timer stopped")
             }
             is CommandAction.SetAlarm -> {
                 val hh = action.hour.toString().padStart(2, '0')
@@ -1887,9 +1885,9 @@ class MainActivity : Activity() {
                 hideKeyboard()
                 runCatching {
                     startActivity(intent)
-                    Toast.makeText(this, "Alarm set for $hh:$mm", Toast.LENGTH_SHORT).show()
+                    showToast("Alarm set for $hh:$mm")
                 }.onFailure {
-                    Toast.makeText(this, "No clock app found", Toast.LENGTH_SHORT).show()
+                    showToast("No clock app found")
                 }
             }
             is CommandAction.Call -> {
@@ -1936,7 +1934,7 @@ class MainActivity : Activity() {
             is CommandAction.MathResult -> {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("MinimalShell Calc", action.result))
-                Toast.makeText(this, "Copied ${action.result}", Toast.LENGTH_SHORT).show()
+                showToast("Copied ${action.result}")
                 commandInput.setText("")
                 hideKeyboard()
             }
@@ -1993,7 +1991,7 @@ class MainActivity : Activity() {
         if (match != null) {
             dialNumber(match.phoneNumber)
         } else {
-            Toast.makeText(this, "No contact matching \"$target\"", Toast.LENGTH_SHORT).show()
+            showToast("No contact matching \"$target\"")
         }
     }
 
@@ -2011,7 +2009,7 @@ class MainActivity : Activity() {
         if (match != null) {
             smsNumber(match.phoneNumber, body)
         } else {
-            Toast.makeText(this, "No contact matching \"$target\"", Toast.LENGTH_SHORT).show()
+            showToast("No contact matching \"$target\"")
         }
     }
 
@@ -2029,7 +2027,7 @@ class MainActivity : Activity() {
         if (match != null) {
             openWhatsApp(match.phoneNumber, body)
         } else {
-            Toast.makeText(this, "No contact matching \"$target\"", Toast.LENGTH_SHORT).show()
+            showToast("No contact matching \"$target\"")
         }
     }
 
@@ -2062,7 +2060,7 @@ class MainActivity : Activity() {
     private fun openWhatsApp(number: String, body: String) {
         val digits = normalizeWhatsAppNumber(number)
         if (digits.isEmpty()) {
-            Toast.makeText(this, "Invalid phone number for WhatsApp", Toast.LENGTH_SHORT).show()
+            showToast("Invalid phone number for WhatsApp")
             return
         }
         val url = buildString {
@@ -2400,7 +2398,7 @@ class MainActivity : Activity() {
                 }
             })
             hubListContainer.addView(card)
-            hubClearBtn.visibility = View.GONE
+            hubBottomBar.visibility = View.GONE
             return
         }
 
@@ -2417,7 +2415,7 @@ class MainActivity : Activity() {
 
         val muted = storage.getMutedHubPackages()
         val entries = NotificationHubService.getEntries(muted)
-        hubClearBtn.visibility = if (entries.isNotEmpty()) View.VISIBLE else View.GONE
+        hubBottomBar.visibility = if (entries.isNotEmpty()) View.VISIBLE else View.GONE
 
         if (entries.isEmpty()) {
             val emptyBox = LinearLayout(this).apply {
@@ -2606,19 +2604,20 @@ class MainActivity : Activity() {
                 val trimmed = raw.trim()
                 if (trimmed.isEmpty()) return@showTextInputSheet
                 val now = System.currentTimeMillis()
-                val anchorNow = if (ScheduleParser.isSameDay(selectedDayStartMillis, now)) {
-                    now
-                } else {
-                    selectedDayStartMillis + 6 * 3_600_000L
-                }
-                val parsed = ScheduleParser.parse(trimmed, anchorNow)
+                val isSelectedToday = ScheduleParser.isSameDay(selectedDayStartMillis, now)
+                val anchorNow = if (isSelectedToday) now else selectedDayStartMillis
+                val parsed = ScheduleParser.parse(
+                    raw = trimmed,
+                    nowMillis = anchorNow,
+                    allowRollToTomorrow = isSelectedToday
+                )
                 val sched = parsed.scheduledAtMillis ?: (selectedDayStartMillis + 9 * 3_600_000L)
                 val allDay = if (parsed.scheduledAtMillis == null) true else parsed.allDay
                 storage.addTask(parsed.cleanText, sched, allDay)
                 renderGlance()
                 if (timelineView.visibility == View.VISIBLE) renderTimeline()
                 val whenStr = ScheduleParser.formatPreviewLabel(sched, allDay, storage.clock24h)
-                Toast.makeText(this, "Scheduled for $whenStr", Toast.LENGTH_SHORT).show()
+                showToast("Scheduled for $whenStr")
             }
         )
     }
@@ -2630,7 +2629,7 @@ class MainActivity : Activity() {
                 themedSheetOverlay.showTextInputSheet(
                     title = "Schedule \"${task.text}\"",
                     initialText = "",
-                    hint = "e.g. 10am, tomorrow 7:30pm, in 30m",
+                    hint = "e.g. 10am, tomorrow 7:30pm, Mar 15 4pm",
                     theme = activeTheme,
                     fontOverride = storage.fontOverride,
                     onSave = { timeInput ->
@@ -2644,9 +2643,9 @@ class MainActivity : Activity() {
                                 parsed.allDay,
                                 storage.clock24h
                             )
-                            Toast.makeText(this, "Scheduled for $whenStr", Toast.LENGTH_SHORT).show()
+                            showToast("Scheduled for $whenStr")
                         } else {
-                            Toast.makeText(this, "Could not recognize time — try e.g. 10am or 14:30", Toast.LENGTH_SHORT).show()
+                            showToast("Could not recognize time — try e.g. 10am or 14:30")
                         }
                     }
                 )
@@ -2657,13 +2656,21 @@ class MainActivity : Activity() {
                 storage.updateTaskSchedule(task.id, null, false)
                 renderGlance()
                 if (timelineView.visibility == View.VISIBLE) renderTimeline()
+                showToast("Removed from Timeline")
             })
         }
         actions.add(SheetAction("Delete task") {
-            storage.deleteTask(task.id)
+            val removedTask = task
+            storage.deleteTask(removedTask.id)
             renderGlance()
             if (timelineView.visibility == View.VISIBLE) renderTimeline()
-            Toast.makeText(this, "Task removed", Toast.LENGTH_SHORT).show()
+            showToast("Task removed", actionLabel = "UNDO") {
+                val current = storage.getTasks()
+                current.add(0, removedTask)
+                storage.saveTasks(current)
+                renderGlance()
+                if (timelineView.visibility == View.VISIBLE) renderTimeline()
+            }
         })
 
         val sub = task.scheduledAt?.let {
@@ -2692,7 +2699,7 @@ class MainActivity : Activity() {
                     storage.saveMutedHubPackages(muted)
                     updateHubBadge()
                     renderHubContent()
-                    Toast.makeText(this, "${entry.appLabel} muted in Hub", Toast.LENGTH_SHORT).show()
+                    showToast("${entry.appLabel} muted in Hub")
                 }
             ),
             theme = activeTheme,
@@ -3368,7 +3375,7 @@ class MainActivity : Activity() {
             runCatching {
                 @Suppress("DEPRECATION")
                 startActivityForResult(intent, REQ_IMPORT_FONT)
-            }.onFailure { Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show() }
+            }.onFailure { showToast("File picker unavailable") }
         })
 
         // Optional External Icon Pack section — ONLY shown quietly if user already has one installed
@@ -3480,7 +3487,7 @@ class MainActivity : Activity() {
             if (!contactsGranted) {
                 requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
             } else {
-                Toast.makeText(this, "Contacts lookup already enabled", Toast.LENGTH_SHORT).show()
+                showToast("Contacts lookup already enabled")
             }
         })
 
@@ -3542,7 +3549,7 @@ class MainActivity : Activity() {
             runCatching {
                 @Suppress("DEPRECATION")
                 startActivityForResult(intent, REQ_EXPORT_BACKUP)
-            }.onFailure { Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show() }
+            }.onFailure { showToast("File picker unavailable") }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
 
         backupRow.addView(makeHalfButton("Import .json") {
@@ -3553,7 +3560,7 @@ class MainActivity : Activity() {
             runCatching {
                 @Suppress("DEPRECATION")
                 startActivityForResult(intent, REQ_IMPORT_BACKUP)
-            }.onFailure { Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show() }
+            }.onFailure { showToast("File picker unavailable") }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         settingsContent.addView(backupRow)
 
@@ -3697,23 +3704,66 @@ class MainActivity : Activity() {
     }
 
     private fun makeToggleRow(label: String, initialValue: Boolean, onToggle: (Boolean) -> Unit): View {
+        var checked = initialValue
+        val rowRadius = minOf(activeTheme.cornerRadiusDp, 12)
+        val trackW = dp(44)
+        val trackH = dp(24)
+        val thumbSize = dp(16)
+        val pad = dp(4)
+        val travel = (trackW - thumbSize - pad * 2).toFloat()
+        val trackR = if (activeTheme.cornerRadiusDp == 0) 0 else 12
+        val thumbR = if (activeTheme.cornerRadiusDp == 0) 0 else 8
+
+        val track = FrameLayout(this)
+        val thumb = View(this)
+        track.addView(thumb, FrameLayout.LayoutParams(thumbSize, thumbSize, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            leftMargin = pad
+        })
+
+        fun updateVisual(animate: Boolean) {
+            track.background = if (checked) {
+                roundedDrawable(activeTheme.accent, Color.TRANSPARENT, trackR, 0)
+            } else {
+                roundedDrawable(activeTheme.bg, activeTheme.border, trackR, 1)
+            }
+            thumb.background = roundedDrawable(
+                if (checked) activeTheme.accentText else activeTheme.textSecondary,
+                Color.TRANSPARENT,
+                thumbR,
+                0
+            )
+            val targetX = if (checked) travel else 0f
+            thumb.animate().cancel()
+            if (animate) {
+                thumb.animate().translationX(targetX).setDuration(130L).setInterpolator(DecelerateInterpolator()).start()
+            } else {
+                thumb.translationX = targetX
+            }
+        }
+        updateVisual(animate = false)
+
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = themeCardDrawable(activeTheme, rowRadius)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                checked = !checked
+                updateVisual(animate = true)
+                onToggle(checked)
+            }
         }
         row.addView(TextView(this).apply {
             text = label
             textSize = 14f
             typeface = currentUiFont()
             setTextColor(activeTheme.textPrimary)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = dp(12)
+            }
         })
-        row.addView(Switch(this).apply {
-            isChecked = initialValue
-            setOnCheckedChangeListener { _, checked -> onToggle(checked) }
-        })
+        row.addView(track, LinearLayout.LayoutParams(trackW, trackH))
         row.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(8) }
@@ -3750,9 +3800,26 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun showToast(
+        message: String,
+        durationMs: Long = 2200L,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null
+    ) {
+        themedToastOverlay.show(
+            message = message,
+            theme = activeTheme,
+            fontOverride = storage.fontOverride,
+            durationMs = durationMs,
+            aboveCommandBar = isHomeVisible(),
+            actionLabel = actionLabel,
+            onAction = onAction
+        )
+    }
+
     private fun safeStartActivity(intent: Intent, fallbackMsg: String) {
         runCatching { startActivity(intent) }
-            .onFailure { Toast.makeText(this, fallbackMsg, Toast.LENGTH_SHORT).show() }
+            .onFailure { showToast(fallbackMsg) }
     }
 
     private fun hideKeyboard() {

@@ -328,7 +328,7 @@ CATEGORY_ICONS = {
     "music":      (["music", "headphones", "volume-2"], ["music", "headphones"]),
     "video":      (["play", "video", "movie"], ["play", "tv"]),
     "gallery":    (["image", "image-gallery", "picture"], ["image"]),
-    "todo":       (["checkbox", "check-box", "list-box", "check"], ["square-check", "check-square", "list-todo"]),
+    "todo":       (["checkbox-on", "check-box", "check", "list-box"], ["square-check", "check-square", "list-todo"]),
     "notes":      (["notes", "note", "edit-box", "article"], ["notebook-pen", "file-text"]),
     "files":      (["folder", "file"], ["folder"]),
     "settings":   (["sliders", "sliders-2", "cog", "wrench"], ["settings", "sliders-horizontal"]),

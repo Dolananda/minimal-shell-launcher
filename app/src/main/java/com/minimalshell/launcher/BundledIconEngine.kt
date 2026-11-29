@@ -389,7 +389,12 @@ class BundledIconEngine(private val context: Context) {
             when (kind) {
                 "todo" -> {
                     canvas.drawRoundRect(RectF(cx - r, cy - r, cx + r, cy + r), r * 0.35f, r * 0.35f, stroke)
-                    canvas.drawCircle(cx, cy, r * 0.35f, fill)
+                    val checkPath = Path().apply {
+                        moveTo(w * 0.31f, w * 0.52f)
+                        lineTo(w * 0.45f, w * 0.65f)
+                        lineTo(w * 0.70f, w * 0.38f)
+                    }
+                    canvas.drawPath(checkPath, stroke)
                 }
                 "notes" -> {
                     canvas.drawRoundRect(RectF(cx - r, cy - r, cx + r, cy + r), r * 0.35f, r * 0.35f, fill)

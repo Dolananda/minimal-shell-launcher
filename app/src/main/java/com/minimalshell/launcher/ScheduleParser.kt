@@ -79,7 +79,11 @@ object ScheduleParser {
         RegexOption.IGNORE_CASE
     )
 
-    fun parse(raw: String, nowMillis: Long = System.currentTimeMillis()): ParsedSchedule {
+    fun parse(
+        raw: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        allowRollToTomorrow: Boolean = true
+    ): ParsedSchedule {
         val text = raw.trim()
         if (text.isEmpty()) return ParsedSchedule("", null, false)
 
@@ -257,7 +261,7 @@ object ScheduleParser {
         }
 
         // Roll forward to tomorrow if no explicit date was given and the time already passed
-        if (explicitDateCal == null && !explicitToday && target.timeInMillis <= nowMillis - 60_000L) {
+        if (allowRollToTomorrow && explicitDateCal == null && !explicitToday && target.timeInMillis <= nowMillis - 60_000L) {
             target.add(Calendar.DAY_OF_YEAR, 1)
         }
 
@@ -289,11 +293,16 @@ object ScheduleParser {
         val dayDiff = ((targetStart - todayStart) / 86_400_000L).toInt()
         val timePart = formatTimeOnly(timeMillis, use24h)
 
+        val nowCal = Calendar.getInstance().apply { this.timeInMillis = nowMillis }
+        val targetCal = Calendar.getInstance().apply { this.timeInMillis = timeMillis }
+        val sameYear = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)
         val dayLabel = when {
             dayDiff == 0 -> if (allDay) "Today" else ""
             dayDiff == 1 -> "Tmrw"
+            dayDiff == -1 -> "Yest"
             dayDiff in 2..6 -> SimpleDateFormat("EEE", Locale.getDefault()).format(Date(timeMillis))
-            else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timeMillis))
+            sameYear -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timeMillis))
+            else -> SimpleDateFormat("MMM d, yy", Locale.getDefault()).format(Date(timeMillis))
         }
 
         return when {
@@ -312,11 +321,16 @@ object ScheduleParser {
         val todayStart = startOfDayMillis(nowMillis)
         val targetStart = startOfDayMillis(timeMillis)
         val dayDiff = ((targetStart - todayStart) / 86_400_000L).toInt()
+        val nowCal = Calendar.getInstance().apply { this.timeInMillis = nowMillis }
+        val targetCal = Calendar.getInstance().apply { this.timeInMillis = timeMillis }
+        val sameYear = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)
         val dayPart = when {
             dayDiff == 0 -> "Today"
             dayDiff == 1 -> "Tomorrow"
+            dayDiff == -1 -> "Yesterday"
             dayDiff in 2..6 -> SimpleDateFormat("EEE", Locale.getDefault()).format(Date(timeMillis))
-            else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timeMillis))
+            sameYear -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timeMillis))
+            else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(timeMillis))
         }
         return if (allDay) "$dayPart (All day)" else "$dayPart ${formatTimeOnly(timeMillis, use24h)}"
     }

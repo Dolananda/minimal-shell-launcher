@@ -13,16 +13,16 @@ A lightweight, fast, distraction-free Android launcher built with pure Kotlin an
 
 ### Smart To-Do → Timeline Calendar
 - **Natural Time Parsing:** Type `- Be at that place by 10am`, `- Call dad at 6:30 pm`, `- Gym tomorrow 7am`, `- Standup in 30m`, or `- Doctor on Fri 4pm` in the command bar—MinimalShell extracts the schedule reliably with a live preview before saving.
-- **Built-In Themed Timeline:** View a 7-day strip with scheduled-day indicators, an All-Day section, a chronological vertical timeline with a live `NOW` line, tap to check off, long-press to reschedule or delete, and `+ Add` to schedule directly.
+- **Built-In Themed Month & Week Calendar:** Switch between a full **Month Calendar** (`MO`) with multi-month navigation (`‹` / `›`, event dots, and one-tap `TODAY` return) and a compact **Week Strip** (`WK`) to plan tasks months in advance, paired with a chronological daily timeline, live `NOW` line, and `+ Add`.
 
 ### Built-In Icons, Shapes & Studio Fonts (Zero Setup Required)
 - **6 Built-In Minimalist Icon Styles** powered by bundled open-source vectors (**Arcticons**, **Lucide**, and **Pixelarticons**): **Arcticons Line**, **Outline Tile**, **Soft Fill**, **Sticker**, **Pixel 24×24**, and **Minimal Dots**.
 - **4 Icon Shapes:** *Theme Shape*, *Squircle*, *Circle*, and *Sharp* (including consistent shape geometry on monogram fallbacks).
 - **6 Bundled Studio Fonts + Custom Font Import:** Ships with *Outfit*, *Space Grotesk*, *Playfair Serif*, *JetBrains Mono*, *Barlow Condensed*, and *Silkscreen Pixel* with true variable font weights—plus import any `.ttf` or `.otf` font from your device.
-- **8 Cohesive Themes:** **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**.
+- **8 Cohesive Themes & 100% Themed UI:** **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**—with custom themed bottom sheets, animated toggles, and in-app toast banners (with one-tap **UNDO** when removing tasks or notes).
 
 ### Notification Hub & Gestures
-- **One-Handed Hub UX:** Swipe right from Home to read incoming alerts as plain text; **swipe right on any notification card** to dismiss it, long-press to mute noisy apps, or tap the **bottom-centered `✕`** (or swipe left) to return Home.
+- **One-Handed Hub UX:** Swipe right from Home to read incoming alerts as plain text; **swipe right on any notification card** to dismiss it, tap the **bottom-centered `✕`** to clear all notifications (automatically hidden when empty), long-press to mute noisy apps, or swipe left to return Home.
 - **App Drawer & A–Z Bubble Scrubber:** Swipe up from Home for the A–Z drawer; slide along the right-side alphabet bar with a floating letter bubble and haptic ticks, or pull down at the top to jump into search.
 - **Swipe Down:** Expand Android's notification shade and quick settings from anywhere on Home.
 

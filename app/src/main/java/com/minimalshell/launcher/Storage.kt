@@ -25,6 +25,10 @@ class Storage(context: Context) {
         get() = prefs.getBoolean("direct_call_enabled", true)
         set(value) = prefs.edit().putBoolean("direct_call_enabled", value).apply()
 
+    var autoLaunchEnabled: Boolean
+        get() = prefs.getBoolean("auto_launch_enabled", true)
+        set(value) = prefs.edit().putBoolean("auto_launch_enabled", value).apply()
+
     var seededDefaults: Boolean
         get() = prefs.getBoolean("seeded_defaults", false)
         set(value) = prefs.edit().putBoolean("seeded_defaults", value).apply()
@@ -63,6 +67,22 @@ class Storage(context: Context) {
         val arr = JSONArray()
         packages.forEach { arr.put(it) }
         prefs.edit().putString("hidden_packages", arr.toString()).apply()
+    }
+
+    fun getMutedHubPackages(): MutableSet<String> {
+        val raw = prefs.getString("muted_hub_packages", "[]") ?: "[]"
+        val out = mutableSetOf<String>()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) out.add(arr.getString(i))
+        }
+        return out
+    }
+
+    fun saveMutedHubPackages(packages: Set<String>) {
+        val arr = JSONArray()
+        packages.forEach { arr.put(it) }
+        prefs.edit().putString("muted_hub_packages", arr.toString()).apply()
     }
 
     fun getCustomLabels(): MutableMap<String, String> {

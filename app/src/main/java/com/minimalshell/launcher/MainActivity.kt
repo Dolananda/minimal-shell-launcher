@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -48,6 +49,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.text.SimpleDateFormat
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -78,6 +80,8 @@ class MainActivity : Activity() {
     private var inlineMatchedApps: List<AppEntry> = emptyList()
     private var pendingContactCommand: CommandAction? = null
     private var pendingCallNumber: String? = null
+    private var lastCommandLength = 0
+    private var lastDrawerQueryLength = 0
 
     // Torch state
     private var cameraManager: CameraManager? = null
@@ -96,7 +100,7 @@ class MainActivity : Activity() {
     private val focusTickRunnable = object : Runnable {
         override fun run() {
             updateFocusPill()
-            if (storage.focusEndTimeMillis > System.currentTimeMillis()) {
+            if (isFocusActive()) {
                 mainHandler.postDelayed(this, 1000L)
             }
         }
@@ -178,6 +182,10 @@ class MainActivity : Activity() {
                     openDrawer()
                     return true
                 }
+                if (dy < -dp(70) && abs(dy) > abs(dx) && velocityY > 600 && homeScroll.scrollY == 0) {
+                    expandNotificationShade()
+                    return true
+                }
                 if (dx > dp(70) && dx > abs(dy) && velocityX > 600) {
                     openHub()
                     return true
@@ -243,6 +251,7 @@ class MainActivity : Activity() {
                     when (pending) {
                         is CommandAction.Call -> executeCall(pending.target)
                         is CommandAction.Message -> executeMessage(pending.target, pending.body)
+                        is CommandAction.WhatsApp -> executeWhatsApp(pending.target, pending.body)
                         else -> {}
                     }
                 } else if (!granted) {
@@ -289,6 +298,22 @@ class MainActivity : Activity() {
             hubLayer.visibility != View.VISIBLE &&
             settingsLayer.visibility != View.VISIBLE &&
             keypadOverlay.visibility != View.VISIBLE
+
+    private fun isFocusActive(): Boolean = storage.focusEndTimeMillis > System.currentTimeMillis()
+
+    @Suppress("WrongConstant", "PrivateApi")
+    private fun expandNotificationShade() {
+        val opened = runCatching {
+            val service = getSystemService("statusbar") ?: return@runCatching false
+            val statusBarManager = Class.forName("android.app.StatusBarManager")
+            val expand = statusBarManager.getMethod("expandNotificationsPanel")
+            expand.invoke(service)
+            true
+        }.getOrDefault(false)
+        if (!opened) {
+            openHub()
+        }
+    }
 
     private fun initTorch() {
         runCatching {
@@ -523,7 +548,10 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) {
-                    updateCommandPreview(s?.toString().orEmpty())
+                    val text = s?.toString().orEmpty()
+                    val isTypingForward = text.length > lastCommandLength
+                    lastCommandLength = text.length
+                    updateCommandPreview(text, allowAutoLaunch = isTypingForward)
                 }
             })
         }
@@ -581,7 +609,10 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) {
-                    refreshDrawerList(s?.toString().orEmpty())
+                    val text = s?.toString().orEmpty()
+                    val isTypingForward = text.length > lastDrawerQueryLength
+                    lastDrawerQueryLength = text.length
+                    refreshDrawerList(text, allowAutoLaunch = isTypingForward)
                 }
             })
         }
@@ -650,7 +681,7 @@ class MainActivity : Activity() {
             textSize = 13f
             setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener {
-                NotificationHubService.clearAll()
+                NotificationHubService.clearAll(storage.getMutedHubPackages())
             }
         }
 
@@ -840,7 +871,11 @@ class MainActivity : Activity() {
     }
 
     private fun updateHubBadge() {
-        val count = NotificationHubService.count()
+        if (isFocusActive()) {
+            hubBadgeBtn.visibility = View.GONE
+            return
+        }
+        val count = NotificationHubService.count(storage.getMutedHubPackages())
         if (count > 0) {
             hubBadgeBtn.text = if (count == 1) "1 alert" else "$count alerts"
             hubBadgeBtn.visibility = View.VISIBLE
@@ -852,13 +887,14 @@ class MainActivity : Activity() {
     private fun startFocusSession(minutes: Int) {
         storage.focusEndTimeMillis = System.currentTimeMillis() + minutes * 60_000L
         startFocusTickerIfNeeded()
-        Toast.makeText(this, "Focus timer started (${minutes}m)", Toast.LENGTH_SHORT).show()
+        updateHubBadge()
+        Toast.makeText(this, "Focus timer started (${minutes}m) — Hub silenced", Toast.LENGTH_SHORT).show()
     }
 
     private fun startFocusTickerIfNeeded() {
         mainHandler.removeCallbacks(focusTickRunnable)
         updateFocusPill()
-        if (storage.focusEndTimeMillis > System.currentTimeMillis()) {
+        if (isFocusActive()) {
             mainHandler.postDelayed(focusTickRunnable, 1000L)
         }
     }
@@ -867,12 +903,14 @@ class MainActivity : Activity() {
         val end = storage.focusEndTimeMillis
         if (end <= 0L) {
             focusPill.visibility = View.GONE
+            updateHubBadge()
             return
         }
         val remMs = end - System.currentTimeMillis()
         if (remMs <= 0L) {
             storage.focusEndTimeMillis = 0L
             focusPill.visibility = View.GONE
+            updateHubBadge()
             rootFrame.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             Toast.makeText(this, "Focus session complete", Toast.LENGTH_LONG).show()
             return
@@ -980,7 +1018,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun updateCommandPreview(raw: String) {
+    private fun updateCommandPreview(raw: String, allowAutoLaunch: Boolean = false) {
         val parsed = CommandEngine.parse(raw)
         updateSendButtonState(raw.isNotBlank() && parsed !is CommandAction.IncompleteCommand)
         previewContainer.removeAllViews()
@@ -990,16 +1028,23 @@ class MainActivity : Activity() {
             previewContainer.visibility = View.GONE
             return
         }
-        if (parsed is CommandAction.Call || parsed is CommandAction.Message) {
+
+        if (parsed is CommandAction.Call || parsed is CommandAction.Message || parsed is CommandAction.WhatsApp) {
             val target = when (parsed) {
                 is CommandAction.Call -> parsed.target
                 is CommandAction.Message -> parsed.target
+                is CommandAction.WhatsApp -> parsed.target
                 else -> ""
             }
             val matches = ContactsHelper.findContacts(this, target, limit = 3)
             if (matches.isNotEmpty() && !ContactsHelper.isPhoneNumber(target)) {
+                val prefix = when (parsed) {
+                    is CommandAction.Call -> "Call"
+                    is CommandAction.Message -> "SMS"
+                    is CommandAction.WhatsApp -> "WA"
+                    else -> ""
+                }
                 matches.forEachIndexed { idx, match ->
-                    val prefix = if (parsed is CommandAction.Call) "Call" else "SMS"
                     val tv = TextView(this).apply {
                         text = "$prefix  →  ${match.displayName} (${match.phoneNumber})"
                         textSize = 14f
@@ -1009,10 +1054,11 @@ class MainActivity : Activity() {
                         setOnClickListener {
                             commandInput.setText("")
                             hideKeyboard()
-                            if (parsed is CommandAction.Call) {
-                                dialNumber(match.phoneNumber)
-                            } else if (parsed is CommandAction.Message) {
-                                smsNumber(match.phoneNumber, parsed.body)
+                            when (parsed) {
+                                is CommandAction.Call -> dialNumber(match.phoneNumber)
+                                is CommandAction.Message -> smsNumber(match.phoneNumber, parsed.body)
+                                is CommandAction.WhatsApp -> openWhatsApp(match.phoneNumber, parsed.body)
+                                else -> {}
                             }
                         }
                     }
@@ -1041,14 +1087,28 @@ class MainActivity : Activity() {
 
         val q = raw.trim().lowercase(Locale.US)
         val hidden = storage.getHiddenPackages()
-        inlineMatchedApps = allApps
+        val matchedAll = allApps
             .filter {
                 it.packageName !in hidden &&
                     (it.label.lowercase(Locale.US).contains(q) ||
                         it.originalLabel.lowercase(Locale.US).contains(q))
             }
             .sortedBy { !it.label.lowercase(Locale.US).startsWith(q) }
-            .take(5)
+
+        if (allowAutoLaunch &&
+            storage.autoLaunchEnabled &&
+            q.length >= 2 &&
+            matchedAll.size == 1 &&
+            !CommandEngine.isCommandKeywordPrefix(q)
+        ) {
+            val uniqueApp = matchedAll[0]
+            commandInput.setText("")
+            hideKeyboard()
+            requestLaunchApp(uniqueApp)
+            return
+        }
+
+        inlineMatchedApps = matchedAll.take(5)
 
         if (inlineMatchedApps.isEmpty()) {
             val tv = TextView(this).apply {
@@ -1146,6 +1206,16 @@ class MainActivity : Activity() {
                 hideKeyboard()
                 executeMessage(action.target, action.body)
             }
+            is CommandAction.WhatsApp -> {
+                commandInput.setText("")
+                hideKeyboard()
+                executeWhatsApp(action.target, action.body)
+            }
+            is CommandAction.MapSearch -> {
+                commandInput.setText("")
+                hideKeyboard()
+                openMapSearch(action.query)
+            }
             is CommandAction.ToggleTorch -> {
                 commandInput.setText("")
                 hideKeyboard()
@@ -1239,6 +1309,79 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun executeWhatsApp(target: String, body: String) {
+        if (ContactsHelper.isPhoneNumber(target)) {
+            openWhatsApp(target, body)
+            return
+        }
+        if (!ContactsHelper.hasPermission(this)) {
+            pendingContactCommand = CommandAction.WhatsApp(target, body)
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+            return
+        }
+        val match = ContactsHelper.findContacts(this, target, limit = 1).firstOrNull()
+        if (match != null) {
+            openWhatsApp(match.phoneNumber, body)
+        } else {
+            Toast.makeText(this, "No contact matching \"$target\"", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun normalizeWhatsAppNumber(rawNumber: String): String {
+        val trimmed = rawNumber.trim()
+        val hasPlus = trimmed.startsWith("+")
+        var digits = trimmed.replace(Regex("[^\\d]"), "")
+        if (!hasPlus && digits.startsWith("00")) {
+            digits = digits.substring(2)
+        } else if (!hasPlus && digits.length == 11 && digits.startsWith("0")) {
+            digits = digits.substring(1)
+        }
+        if (!hasPlus && digits.length == 10) {
+            val tm = runCatching { getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager }.getOrNull()
+            val country = (tm?.simCountryIso?.takeIf { it.isNotBlank() } ?: Locale.getDefault().country).lowercase(Locale.US)
+            val dialCode = when (country) {
+                "in" -> "91"
+                "us", "ca" -> "1"
+                "gb" -> "44"
+                "au" -> "61"
+                "de" -> "49"
+                "tw" -> "886"
+                else -> ""
+            }
+            if (dialCode.isNotEmpty()) digits = dialCode + digits
+        }
+        return digits
+    }
+
+    private fun openWhatsApp(number: String, body: String) {
+        val digits = normalizeWhatsAppNumber(number)
+        if (digits.isEmpty()) {
+            Toast.makeText(this, "Invalid phone number for WhatsApp", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val url = buildString {
+            append("https://wa.me/")
+            append(digits)
+            if (body.isNotEmpty()) {
+                append("?text=")
+                append(Uri.encode(body))
+            }
+        }
+        safeStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "WhatsApp or browser not found")
+    }
+
+    private fun openMapSearch(query: String) {
+        val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}"))
+        val launched = runCatching {
+            startActivity(geoIntent)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            val webUrl = "https://maps.google.com/?q=${Uri.encode(query)}"
+            safeStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)), "No maps or browser app found")
+        }
+    }
+
     private fun dialNumber(number: String) {
         if (!storage.directCallEnabled) {
             openDialer(number)
@@ -1318,7 +1461,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshDrawerList(filter: String) {
+    private fun refreshDrawerList(filter: String, allowAutoLaunch: Boolean = false) {
         val q = filter.trim().lowercase(Locale.US)
         val hidden = storage.getHiddenPackages()
         drawerFilteredApps = allApps.filter {
@@ -1326,6 +1469,19 @@ class MainActivity : Activity() {
                 it.label.lowercase(Locale.US).contains(q) ||
                 it.originalLabel.lowercase(Locale.US).contains(q))
         }
+
+        if (allowAutoLaunch &&
+            storage.autoLaunchEnabled &&
+            q.length >= 2 &&
+            drawerFilteredApps.size == 1
+        ) {
+            val uniqueApp = drawerFilteredApps[0]
+            drawerSearchInput.setText("")
+            showHome()
+            requestLaunchApp(uniqueApp)
+            return
+        }
+
         val pinned = storage.getPinnedPackages().toSet()
 
         drawerAdapter = object : ArrayAdapter<AppEntry>(this, 0, drawerFilteredApps) {
@@ -1413,7 +1569,19 @@ class MainActivity : Activity() {
             return
         }
 
-        val entries = NotificationHubService.getEntries()
+        if (isFocusActive()) {
+            val banner = TextView(this).apply {
+                text = "Focus mode active — alert badge hidden on Home"
+                textSize = 12f
+                typeface = activeTheme.primaryTypeface()
+                setTextColor(activeTheme.textSecondary)
+                setPadding(dp(2), 0, dp(2), dp(12))
+            }
+            hubListContainer.addView(banner)
+        }
+
+        val muted = storage.getMutedHubPackages()
+        val entries = NotificationHubService.getEntries(muted)
         hubClearBtn.visibility = if (entries.isNotEmpty()) View.VISIBLE else View.GONE
 
         if (entries.isEmpty()) {
@@ -1443,7 +1611,7 @@ class MainActivity : Activity() {
                     }
                 }
                 setOnLongClickListener {
-                    NotificationHubService.dismiss(entry.key)
+                    showHubEntryOptions(entry)
                     true
                 }
             }
@@ -1492,6 +1660,29 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showHubEntryOptions(entry: NotificationEntry) {
+        val options = arrayOf(
+            "Dismiss notification",
+            "Mute ${entry.appLabel} in Hub"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(entry.appLabel)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> NotificationHubService.dismiss(entry.key)
+                    1 -> {
+                        val muted = storage.getMutedHubPackages()
+                        muted.add(entry.packageName)
+                        storage.saveMutedHubPackages(muted)
+                        updateHubBadge()
+                        renderHubContent()
+                        Toast.makeText(this, "${entry.appLabel} muted in Hub", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .show()
+    }
+
     private fun requestLaunchApp(app: AppEntry) {
         val isEssential = app.packageName in storage.getPinnedPackages()
         if (!storage.frictionEnabled || isEssential) {
@@ -1519,42 +1710,63 @@ class MainActivity : Activity() {
 
     private fun showAppOptionsDialog(app: AppEntry) {
         val pinned = storage.getPinnedPackages()
-        val isPinned = app.packageName in pinned
-        val options = arrayOf(
-            if (isPinned) "Unpin from Home" else "Pin to Home (Essential)",
-            "Rename App",
-            "Hide App",
-            "App Info"
-        )
+        val pinnedIdx = pinned.indexOf(app.packageName)
+        val isPinned = pinnedIdx >= 0
+
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (isPinned) {
+            if (pinnedIdx > 0) {
+                actions.add("Move Up" to {
+                    Collections.swap(pinned, pinnedIdx, pinnedIdx - 1)
+                    storage.savePinnedPackages(pinned)
+                    renderEssentials()
+                })
+            }
+            if (pinnedIdx < pinned.lastIndex) {
+                actions.add("Move Down" to {
+                    Collections.swap(pinned, pinnedIdx, pinnedIdx + 1)
+                    storage.savePinnedPackages(pinned)
+                    renderEssentials()
+                })
+            }
+            actions.add("Unpin from Home" to {
+                pinned.remove(app.packageName)
+                storage.savePinnedPackages(pinned)
+                renderEssentials()
+                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+            })
+        } else {
+            actions.add("Pin to Home (Essential)" to {
+                pinned.add(app.packageName)
+                storage.savePinnedPackages(pinned)
+                renderEssentials()
+                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+            })
+        }
+
+        actions.add("Rename App" to { showRenameDialog(app) })
+        actions.add("Hide App" to {
+            val hidden = storage.getHiddenPackages()
+            hidden.add(app.packageName)
+            storage.saveHiddenPackages(hidden)
+            if (isPinned) {
+                pinned.remove(app.packageName)
+                storage.savePinnedPackages(pinned)
+            }
+            renderEssentials()
+            refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+        })
+        actions.add("App Info" to {
+            val infoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${app.packageName}")
+            }
+            safeStartActivity(infoIntent, "Cannot open App Info")
+        })
+
         AlertDialog.Builder(this)
             .setTitle(app.label)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
-                        if (isPinned) pinned.remove(app.packageName) else pinned.add(app.packageName)
-                        storage.savePinnedPackages(pinned)
-                        renderEssentials()
-                        refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-                    }
-                    1 -> showRenameDialog(app)
-                    2 -> {
-                        val hidden = storage.getHiddenPackages()
-                        hidden.add(app.packageName)
-                        storage.saveHiddenPackages(hidden)
-                        if (isPinned) {
-                            pinned.remove(app.packageName)
-                            storage.savePinnedPackages(pinned)
-                        }
-                        renderEssentials()
-                        refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-                    }
-                    3 -> {
-                        val infoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.parse("package:${app.packageName}")
-                        }
-                        safeStartActivity(infoIntent, "Cannot open App Info")
-                    }
-                }
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                actions.getOrNull(which)?.second?.invoke()
             }
             .show()
     }
@@ -1627,6 +1839,14 @@ class MainActivity : Activity() {
         showHome()
     }
 
+    private fun resolvePackageLabel(pkg: String, appMap: Map<String, AppEntry>): String {
+        appMap[pkg]?.let { return it.label }
+        return runCatching {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        }.getOrElse { pkg }
+    }
+
     private fun renderSettingsScreen() {
         settingsContent.removeAllViews()
 
@@ -1663,25 +1883,27 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
         })
 
-        addSectionTitle("DIGITAL DETOX")
-        val frictionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
-        frictionRow.addView(TextView(this).apply {
-            text = "4-digit pause on non-essential apps"
-            textSize = 14f
-            typeface = activeTheme.primaryTypeface()
-            setTextColor(activeTheme.textPrimary)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        addSectionTitle("BEHAVIOR & DETOX")
+        settingsContent.addView(makeToggleRow(
+            "4-digit pause on non-essential apps",
+            storage.frictionEnabled
+        ) { checked -> storage.frictionEnabled = checked })
+
+        settingsContent.addView(makeToggleRow(
+            "Auto-launch unique app match",
+            storage.autoLaunchEnabled
+        ) { checked -> storage.autoLaunchEnabled = checked })
+
+        settingsContent.addView(makeToggleRow(
+            "Direct call (skip dialer on call command)",
+            storage.directCallEnabled
+        ) { checked ->
+            storage.directCallEnabled = checked
+            if (checked && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+                pendingCallNumber = null
+                requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_CALL_PHONE)
+            }
         })
-        frictionRow.addView(Switch(this).apply {
-            isChecked = storage.frictionEnabled
-            setOnCheckedChangeListener { _, checked -> storage.frictionEnabled = checked }
-        })
-        settingsContent.addView(frictionRow)
 
         addSectionTitle("PERMISSIONS")
         val notifGranted = NotificationHubService.isPermissionGranted(this)
@@ -1695,7 +1917,7 @@ class MainActivity : Activity() {
         })
         val contactsGranted = ContactsHelper.hasPermission(this)
         settingsContent.addView(makeSettingsActionRow(
-            if (contactsGranted) "Contact Lookup (call/msg)  ·  Enabled" else "Enable Contacts for call / msg commands"
+            if (contactsGranted) "Contact Lookup (call/msg/wa)  ·  Enabled" else "Enable Contacts for call / msg / wa"
         ) {
             if (!contactsGranted) {
                 requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
@@ -1703,30 +1925,6 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Contacts lookup already enabled", Toast.LENGTH_SHORT).show()
             }
         })
-        val directCallRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
-        directCallRow.addView(TextView(this).apply {
-            text = "Direct call (skip dialer on call command)"
-            textSize = 14f
-            typeface = activeTheme.primaryTypeface()
-            setTextColor(activeTheme.textPrimary)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        directCallRow.addView(Switch(this).apply {
-            isChecked = storage.directCallEnabled
-            setOnCheckedChangeListener { _, checked ->
-                storage.directCallEnabled = checked
-                if (checked && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-                    pendingCallNumber = null
-                    requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_CALL_PHONE)
-                }
-            }
-        })
-        settingsContent.addView(directCallRow)
 
         addSectionTitle("DISPLAY THEME")
         Themes.ALL.forEach { t ->
@@ -1756,12 +1954,34 @@ class MainActivity : Activity() {
             settingsContent.addView(btn, lp)
         }
 
+        val appMap = allApps.associateBy { it.packageName }
+
+        val mutedPkgs = storage.getMutedHubPackages()
+        if (mutedPkgs.isNotEmpty()) {
+            addSectionTitle("MUTED IN HUB (TAP TO UNMUTE)")
+            mutedPkgs.forEach { pkg ->
+                val label = resolvePackageLabel(pkg, appMap)
+                settingsContent.addView(TextView(this).apply {
+                    text = "Unmute  $label"
+                    textSize = 14f
+                    typeface = activeTheme.primaryTypeface()
+                    setTextColor(activeTheme.textPrimary)
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
+                    setOnClickListener {
+                        mutedPkgs.remove(pkg)
+                        storage.saveMutedHubPackages(mutedPkgs)
+                        updateHubBadge()
+                        renderSettingsScreen()
+                    }
+                })
+            }
+        }
+
         val hiddenPkgs = storage.getHiddenPackages()
         if (hiddenPkgs.isNotEmpty()) {
             addSectionTitle("HIDDEN APPS (TAP TO RESTORE)")
-            val appMap = allApps.associateBy { it.packageName }
             hiddenPkgs.forEach { pkg ->
-                val label = appMap[pkg]?.label ?: pkg
+                val label = resolvePackageLabel(pkg, appMap)
                 settingsContent.addView(TextView(this).apply {
                     text = "Restore  $label"
                     textSize = 14f
@@ -1798,10 +2018,12 @@ class MainActivity : Activity() {
                 - buy milk       → Add To-Do on Home
                 # gate code 4421 → Save quick Note
                 !10m tea         → Start 10 min Timer
-                focus 25m        → In-launcher Focus countdown
-                alarm 07:30      → Set Alarm
-                call mom         → Dial contact or number
+                focus 25m        → Focus countdown (silences Hub)
+                alarm 07:30      → Set Alarm (supports am/pm)
+                call mom         → Direct call contact or number
                 msg mom hi       → Compose SMS
+                wa mom hi        → Direct WhatsApp chat
+                map coffee       → Search Google Maps
                 torch            → Toggle rear flashlight
                 wifi / bt / dnd  → Quick system settings
                 ? query          → Web Search
@@ -1815,6 +2037,30 @@ class MainActivity : Activity() {
             background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         })
+    }
+
+    private fun makeToggleRow(label: String, initialValue: Boolean, onToggle: (Boolean) -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(activeTheme.surface, activeTheme.border, if (activeTheme.monoStyle) 4 else 12, 1)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        row.addView(TextView(this).apply {
+            text = label
+            textSize = 14f
+            typeface = activeTheme.primaryTypeface()
+            setTextColor(activeTheme.textPrimary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        row.addView(Switch(this).apply {
+            isChecked = initialValue
+            setOnCheckedChangeListener { _, checked -> onToggle(checked) }
+        })
+        row.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
+        return row
     }
 
     private fun makeSettingsActionRow(label: String, onClick: () -> Unit): View {

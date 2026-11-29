@@ -18,6 +18,8 @@ sealed class CommandAction {
     data class SetAlarm(val hour: Int, val minute: Int, val label: String) : CommandAction()
     data class Call(val target: String) : CommandAction()
     data class Message(val target: String, val body: String) : CommandAction()
+    data class WhatsApp(val target: String, val body: String) : CommandAction()
+    data class MapSearch(val query: String) : CommandAction()
     object ToggleTorch : CommandAction()
     data class OpenQuickSetting(val target: QuickSettingTarget) : CommandAction()
     data class WebSearch(val query: String) : CommandAction()
@@ -29,6 +31,18 @@ sealed class CommandAction {
 }
 
 object CommandEngine {
+
+    private val keywordPrefixes = listOf(
+        "todo", "note", "timer", "alarm", "call", "msg", "wa",
+        "map", "maps", "web", "focus", "pomo", "torch", "flash",
+        "wifi", "bt", "bluetooth", "dnd", "sound", "hub"
+    )
+
+    fun isCommandKeywordPrefix(query: String): Boolean {
+        val q = query.trim().lowercase(Locale.US)
+        if (q.isEmpty()) return false
+        return keywordPrefixes.any { it.startsWith(q) }
+    }
 
     fun parse(rawInput: String): CommandAction {
         val leadingTrimmed = rawInput.trimStart()
@@ -133,6 +147,28 @@ object CommandEngine {
             }
         }
 
+        // WhatsApp direct chat: "wa mom on my way" or "wa 9876543210 hi"
+        if (lowerLeading.startsWith("wa ")) {
+            val rest = leadingTrimmed.substring(3).trim()
+            if (rest.isEmpty()) {
+                return CommandAction.IncompleteCommand("WA     →  e.g. wa mom on my way")
+            }
+            val spaceIdx = rest.indexOf(' ')
+            return if (spaceIdx > 0) {
+                CommandAction.WhatsApp(rest.substring(0, spaceIdx), rest.substring(spaceIdx + 1).trim())
+            } else {
+                CommandAction.WhatsApp(rest, "")
+            }
+        }
+
+        // Maps: "map bhanugudi" or "maps coffee near me"
+        if (lowerLeading.startsWith("map ") || lowerLeading.startsWith("maps ")) {
+            val prefixLen = if (lowerLeading.startsWith("maps ")) 5 else 4
+            val rest = leadingTrimmed.substring(prefixLen).trim()
+            return if (rest.isNotEmpty()) CommandAction.MapSearch(rest)
+            else CommandAction.IncompleteCommand("Map    →  Type place or address...")
+        }
+
         // Web search: "? weather" or "web weather"
         if (input.startsWith("?")) {
             val rest = input.substring(1).trim()
@@ -184,6 +220,9 @@ object CommandEngine {
             is CommandAction.Call -> "Call   →  ${action.target}"
             is CommandAction.Message -> "SMS    →  ${action.target}" +
                 if (action.body.isNotEmpty()) " · \"${action.body}\"" else ""
+            is CommandAction.WhatsApp -> "WA     →  ${action.target}" +
+                if (action.body.isNotEmpty()) " · \"${action.body}\"" else ""
+            is CommandAction.MapSearch -> "Map    →  Search \"${action.query}\""
             is CommandAction.ToggleTorch -> "Torch  →  Toggle rear flashlight"
             is CommandAction.OpenQuickSetting -> "System →  Open ${action.target.label}"
             is CommandAction.WebSearch -> "Web    →  Search \"${action.query}\""

@@ -92,16 +92,20 @@ class NotificationHubService : NotificationListenerService() {
         @Volatile
         var onChanged: (() -> Unit)? = null
 
-        fun getEntries(): List<NotificationEntry> = snapshot.toList()
+        fun getEntries(mutedPackages: Set<String> = emptySet()): List<NotificationEntry> =
+            if (mutedPackages.isEmpty()) snapshot.toList()
+            else snapshot.filterNot { it.packageName in mutedPackages }
 
-        fun count(): Int = snapshot.size
+        fun count(mutedPackages: Set<String> = emptySet()): Int =
+            if (mutedPackages.isEmpty()) snapshot.size
+            else snapshot.count { it.packageName !in mutedPackages }
 
         fun dismiss(key: String) {
             runCatching { instance?.cancelNotification(key) }
         }
 
-        fun clearAll() {
-            val keys = snapshot.map { it.key }
+        fun clearAll(mutedPackages: Set<String> = emptySet()) {
+            val keys = getEntries(mutedPackages).map { it.key }
             keys.forEach { key -> runCatching { instance?.cancelNotification(key) } }
         }
 

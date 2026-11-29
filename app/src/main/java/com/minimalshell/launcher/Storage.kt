@@ -11,6 +11,16 @@ import java.util.Locale
 data class TaskItem(val id: Long, val text: String, val done: Boolean = false)
 data class NoteItem(val id: Long, val text: String)
 
+object IconFrameModes {
+    const val FRAMELESS = "frameless"
+    const val FRAMED = "framed"
+
+    val ALL = listOf(
+        FRAMELESS to "Floating (No Box)",
+        FRAMED to "Framed Tile"
+    )
+}
+
 class Storage(context: Context) {
     private val prefs = context.getSharedPreferences("minimalshell_prefs", Context.MODE_PRIVATE)
 
@@ -32,6 +42,10 @@ class Storage(context: Context) {
             }
         }
         set(value) = prefs.edit().putString("icon_style", value).apply()
+
+    var externalIconFrame: String
+        get() = prefs.getString("ext_icon_frame", IconFrameModes.FRAMELESS) ?: IconFrameModes.FRAMELESS
+        set(value) = prefs.edit().putString("ext_icon_frame", value).apply()
 
     var clock24h: Boolean
         get() = prefs.getBoolean("clock_24h", true)
@@ -60,6 +74,72 @@ class Storage(context: Context) {
     var focusEndTimeMillis: Long
         get() = prefs.getLong("focus_end_time", 0L)
         set(value) = prefs.edit().putLong("focus_end_time", value).apply()
+
+    // Per-theme external icon pack package name (null/empty = Built-in pack)
+    fun getThemeIconPack(themeId: String): String? {
+        val map = getJsonStringMap("theme_icon_packs")
+        return map[themeId]?.takeIf { it.isNotBlank() }
+    }
+
+    fun setThemeIconPack(themeId: String, packPackage: String?) {
+        val map = getJsonStringMap("theme_icon_packs")
+        if (packPackage.isNullOrBlank()) map.remove(themeId) else map[themeId] = packPackage
+        saveJsonStringMap("theme_icon_packs", map)
+    }
+
+    fun applyIconPackToAllThemes(packPackage: String?, tint: Boolean) {
+        val packMap = mutableMapOf<String, String>()
+        val tintMap = mutableMapOf<String, String>()
+        Themes.ALL.forEach { t ->
+            if (!packPackage.isNullOrBlank()) {
+                packMap[t.id] = packPackage
+            }
+            tintMap[t.id] = tint.toString()
+        }
+        saveJsonStringMap("theme_icon_packs", packMap)
+        saveJsonStringMap("theme_icon_tints", tintMap)
+    }
+
+    fun getThemeTintExternal(themeId: String): Boolean {
+        val map = getJsonStringMap("theme_icon_tints")
+        return map[themeId]?.toBooleanStrictOrNull() ?: true
+    }
+
+    fun setThemeTintExternal(themeId: String, tint: Boolean) {
+        val map = getJsonStringMap("theme_icon_tints")
+        map[themeId] = tint.toString()
+        saveJsonStringMap("theme_icon_tints", map)
+    }
+
+    // Per-app custom external drawable overrides: key = "$packPkg|$appPkg" -> drawableName
+    fun getCustomExternalIcons(): MutableMap<String, String> = getJsonStringMap("custom_ext_icons")
+
+    fun setCustomExternalIcon(packPkg: String, appPkg: String, drawableName: String?) {
+        val map = getJsonStringMap("custom_ext_icons")
+        val key = "$packPkg|$appPkg"
+        if (drawableName.isNullOrBlank()) map.remove(key) else map[key] = drawableName
+        saveJsonStringMap("custom_ext_icons", map)
+    }
+
+    private fun getJsonStringMap(prefKey: String): MutableMap<String, String> {
+        val raw = prefs.getString(prefKey, "{}") ?: "{}"
+        val out = mutableMapOf<String, String>()
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                out[k] = obj.getString(k)
+            }
+        }
+        return out
+    }
+
+    private fun saveJsonStringMap(prefKey: String, map: Map<String, String>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(prefKey, obj.toString()).apply()
+    }
 
     fun getPinnedPackages(): MutableList<String> {
         val raw = prefs.getString("pinned_packages", "[]") ?: "[]"
@@ -109,56 +189,20 @@ class Storage(context: Context) {
         prefs.edit().putString("muted_hub_packages", arr.toString()).apply()
     }
 
-    fun getCustomLabels(): MutableMap<String, String> {
-        val raw = prefs.getString("custom_labels", "{}") ?: "{}"
-        val out = mutableMapOf<String, String>()
-        runCatching {
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                out[k] = obj.getString(k)
-            }
-        }
-        return out
-    }
+    fun getCustomLabels(): MutableMap<String, String> = getJsonStringMap("custom_labels")
 
     fun setCustomLabel(packageName: String, customLabel: String?) {
         val map = getCustomLabels()
-        if (customLabel.isNullOrBlank()) {
-            map.remove(packageName)
-        } else {
-            map[packageName] = customLabel.trim()
-        }
-        val obj = JSONObject()
-        map.forEach { (k, v) -> obj.put(k, v) }
-        prefs.edit().putString("custom_labels", obj.toString()).apply()
+        if (customLabel.isNullOrBlank()) map.remove(packageName) else map[packageName] = customLabel.trim()
+        saveJsonStringMap("custom_labels", map)
     }
 
-    fun getCustomIcons(): MutableMap<String, String> {
-        val raw = prefs.getString("custom_icons", "{}") ?: "{}"
-        val out = mutableMapOf<String, String>()
-        runCatching {
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                out[k] = obj.getString(k)
-            }
-        }
-        return out
-    }
+    fun getCustomIcons(): MutableMap<String, String> = getJsonStringMap("custom_icons")
 
     fun setCustomIcon(packageName: String, iconId: String?) {
         val map = getCustomIcons()
-        if (iconId.isNullOrBlank()) {
-            map.remove(packageName)
-        } else {
-            map[packageName] = iconId
-        }
-        val obj = JSONObject()
-        map.forEach { (k, v) -> obj.put(k, v) }
-        prefs.edit().putString("custom_icons", obj.toString()).apply()
+        if (iconId.isNullOrBlank()) map.remove(packageName) else map[packageName] = iconId
+        saveJsonStringMap("custom_icons", map)
     }
 
     fun getTasks(): MutableList<TaskItem> {
@@ -325,20 +369,24 @@ class Storage(context: Context) {
 
     fun exportBackupJson(): String {
         val root = JSONObject().apply {
-            put("version", 2)
+            put("version", 3)
             put("theme_id", themeId)
             put("font_override", fontOverride)
             put("icon_style", iconStyle)
+            put("ext_icon_frame", externalIconFrame)
             put("clock_24h", clock24h)
             put("home_grid_columns", homeGridColumns)
             put("friction_enabled", frictionEnabled)
             put("direct_call_enabled", directCallEnabled)
             put("auto_launch_enabled", autoLaunchEnabled)
+            put("theme_icon_packs", JSONObject(prefs.getString("theme_icon_packs", "{}") ?: "{}"))
+            put("theme_icon_tints", JSONObject(prefs.getString("theme_icon_tints", "{}") ?: "{}"))
             put("pinned_packages", JSONArray(prefs.getString("pinned_packages", "[]") ?: "[]"))
             put("hidden_packages", JSONArray(prefs.getString("hidden_packages", "[]") ?: "[]"))
             put("muted_hub_packages", JSONArray(prefs.getString("muted_hub_packages", "[]") ?: "[]"))
             put("custom_labels", JSONObject(prefs.getString("custom_labels", "{}") ?: "{}"))
             put("custom_icons", JSONObject(prefs.getString("custom_icons", "{}") ?: "{}"))
+            put("custom_ext_icons", JSONObject(prefs.getString("custom_ext_icons", "{}") ?: "{}"))
             put("tasks_json", JSONArray(prefs.getString("tasks_json", "[]") ?: "[]"))
             put("notes_json", JSONArray(prefs.getString("notes_json", "[]") ?: "[]"))
         }
@@ -351,16 +399,20 @@ class Storage(context: Context) {
         if (obj.has("theme_id")) editor.putString("theme_id", obj.getString("theme_id"))
         if (obj.has("font_override")) editor.putString("font_override", obj.getString("font_override"))
         if (obj.has("icon_style")) editor.putString("icon_style", obj.getString("icon_style"))
+        if (obj.has("ext_icon_frame")) editor.putString("ext_icon_frame", obj.getString("ext_icon_frame"))
         if (obj.has("clock_24h")) editor.putBoolean("clock_24h", obj.getBoolean("clock_24h"))
         if (obj.has("home_grid_columns")) editor.putInt("home_grid_columns", obj.getInt("home_grid_columns"))
         if (obj.has("friction_enabled")) editor.putBoolean("friction_enabled", obj.getBoolean("friction_enabled"))
         if (obj.has("direct_call_enabled")) editor.putBoolean("direct_call_enabled", obj.getBoolean("direct_call_enabled"))
         if (obj.has("auto_launch_enabled")) editor.putBoolean("auto_launch_enabled", obj.getBoolean("auto_launch_enabled"))
+        if (obj.has("theme_icon_packs")) editor.putString("theme_icon_packs", obj.getJSONObject("theme_icon_packs").toString())
+        if (obj.has("theme_icon_tints")) editor.putString("theme_icon_tints", obj.getJSONObject("theme_icon_tints").toString())
         if (obj.has("pinned_packages")) editor.putString("pinned_packages", obj.getJSONArray("pinned_packages").toString())
         if (obj.has("hidden_packages")) editor.putString("hidden_packages", obj.getJSONArray("hidden_packages").toString())
         if (obj.has("muted_hub_packages")) editor.putString("muted_hub_packages", obj.getJSONArray("muted_hub_packages").toString())
         if (obj.has("custom_labels")) editor.putString("custom_labels", obj.getJSONObject("custom_labels").toString())
         if (obj.has("custom_icons")) editor.putString("custom_icons", obj.getJSONObject("custom_icons").toString())
+        if (obj.has("custom_ext_icons")) editor.putString("custom_ext_icons", obj.getJSONObject("custom_ext_icons").toString())
         if (obj.has("tasks_json")) editor.putString("tasks_json", obj.getJSONArray("tasks_json").toString())
         if (obj.has("notes_json")) editor.putString("notes_json", obj.getJSONArray("notes_json").toString())
         editor.putBoolean("seeded_defaults", true)

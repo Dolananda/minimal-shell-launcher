@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,7 +17,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -30,8 +33,20 @@ jobs:
       - name: Build optimized Release APK
         run: gradle assembleRelease --no-daemon
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MinimalShell-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          APK_OUT="MinimalShell-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_OUT" --clobber
+          else
+            gh release create "$TAG" "$APK_OUT" \
+              --target "${{ github.sha }}" \
+              --title "MinimalShell (${TAG})" \
+              --notes "Automated release APK from commit ${{ github.sha }}" \
+              --latest
+          fi

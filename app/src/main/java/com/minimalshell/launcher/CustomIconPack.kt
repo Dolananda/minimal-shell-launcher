@@ -167,14 +167,16 @@ object CustomIconPack {
         fallbackLabel: String,
         sizePx: Int,
         theme: LauncherTheme,
-        mode: IconRenderMode
+        mode: IconRenderMode,
+        shapeId: String = IconShapes.THEME
     ): Bitmap {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val w = sizePx.toFloat()
 
-        // Tile background + border
-        val radiusPx = (w * (theme.tileRadiusDp / 48f)).coerceIn(0f, w * 0.42f)
+        // Tile background + border respecting active Icon Shape
+        val radiusFraction = IconShapes.radiusFraction(shapeId, theme)
+        val radiusPx = w * radiusFraction
         val strokeW = context.dp(if (theme.id == Themes.BAUHAUS_SWISS.id) 2 else 1).toFloat().coerceAtLeast(1f)
         val half = strokeW / 2f
         val tileRect = RectF(half, half, w - half, w - half)
@@ -193,7 +195,7 @@ object CustomIconPack {
 
         val sprite = iconId?.let { pixelSprites[it] }
         if (iconId == null || sprite == null) {
-            drawMonogram(context, canvas, fallbackLabel, w, theme, mode)
+            drawMonogram(context, canvas, fallbackLabel, w, theme, mode, radiusFraction)
             return bmp
         }
 
@@ -267,7 +269,8 @@ object CustomIconPack {
         label: String,
         sizePx: Float,
         theme: LauncherTheme,
-        mode: IconRenderMode
+        mode: IconRenderMode,
+        radiusFraction: Float
     ) {
         val clean = label.trim().replace(Regex("[^A-Za-z0-9 ]"), "")
         val words = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -278,17 +281,21 @@ object CustomIconPack {
             else -> "•"
         }.uppercase(Locale.US)
 
-        // Subtle inner corner tick to distinguish custom monogram tile cleanly
+        // Subtle accent indicator positioned cleanly inside both rounded/square and circular tiles
         val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = theme.accent
             style = Paint.Style.FILL
         }
-        val dotSize = (sizePx * 0.06f).coerceAtLeast(2f)
-        val cornerInset = sizePx * 0.16f
-        if (mode == IconRenderMode.PIXEL) {
-            canvas.drawRect(sizePx - cornerInset - dotSize, cornerInset, sizePx - cornerInset, cornerInset + dotSize, cornerPaint)
+        val dotSize = (sizePx * 0.065f).coerceAtLeast(2f)
+        if (radiusFraction >= 0.42f) {
+            canvas.drawCircle(sizePx / 2f, sizePx * 0.80f, dotSize / 2f, cornerPaint)
         } else {
-            canvas.drawCircle(sizePx - cornerInset - dotSize / 2f, cornerInset + dotSize / 2f, dotSize / 2f, cornerPaint)
+            val cornerInset = sizePx * 0.16f
+            if (mode == IconRenderMode.PIXEL) {
+                canvas.drawRect(sizePx - cornerInset - dotSize, cornerInset, sizePx - cornerInset, cornerInset + dotSize, cornerPaint)
+            } else {
+                canvas.drawCircle(sizePx - cornerInset - dotSize / 2f, cornerInset + dotSize / 2f, dotSize / 2f, cornerPaint)
+            }
         }
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

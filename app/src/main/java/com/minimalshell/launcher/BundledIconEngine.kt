@@ -88,7 +88,7 @@ class BundledIconEngine(private val context: Context) {
                 else -> IconRenderMode.LINE
             }
             val legacyCat = customIconKey?.takeIf { !it.startsWith("ic_") } ?: catId
-            return CustomIconPack.renderIcon(context, legacyCat, displayLabel, sizePx, theme, mode)
+            return CustomIconPack.renderIcon(context, legacyCat, displayLabel, sizePx, theme, mode, shapeId)
         }
 
         return renderStyledVector(vectorDrawable, sizePx, theme, style, shapeId)
@@ -113,7 +113,7 @@ class BundledIconEngine(private val context: Context) {
         }
         if (drawable == null) {
             val mode = if (style == BuiltInIconStyle.PIXEL_24) IconRenderMode.PIXEL else IconRenderMode.LINE
-            return CustomIconPack.renderIcon(context, key.removePrefix("ic_arc_").removePrefix("ic_px_").removePrefix("ic_lu_"), fallbackLabel, sizePx, theme, mode)
+            return CustomIconPack.renderIcon(context, key.removePrefix("ic_arc_").removePrefix("ic_px_").removePrefix("ic_lu_"), fallbackLabel, sizePx, theme, mode, shapeId)
         }
         return renderStyledVector(drawable, sizePx, theme, style, shapeId)
     }
@@ -276,7 +276,12 @@ class BundledIconEngine(private val context: Context) {
         drawable.setBounds(0, 0, drawSize, drawSize)
         drawable.draw(rawCanvas)
 
-        val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        val paintFlags = if (iconStyle == BuiltInIconStyle.PIXEL_24) {
+            0
+        } else {
+            Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG
+        }
+        val tintPaint = Paint(paintFlags).apply {
             colorFilter = PorterDuffColorFilter(glyphColor, PorterDuff.Mode.SRC_IN)
         }
         canvas.drawBitmap(raw, innerPad.toFloat(), innerPad.toFloat(), tintPaint)

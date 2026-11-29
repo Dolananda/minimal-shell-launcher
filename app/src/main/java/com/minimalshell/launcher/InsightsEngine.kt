@@ -10,6 +10,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 enum class InsightsRange(val label: String) {
     TODAY("TODAY"),
@@ -41,6 +42,14 @@ data class InsightsSnapshot(
     val pausedImpulses: Int
 )
 
+private data class CachedDaySummary(
+    val hourlyScreen: LongArray,
+    val hourlyPickups: LongArray,
+    val perPkg: Map<String, Long>,
+    val totalScreenMs: Long,
+    val totalPickups: Long
+)
+
 object InsightsEngine {
 
     private val ignoredPackages = setOf(
@@ -50,6 +59,12 @@ object InsightsEngine {
         "com.google.android.apps.nexuslauncher",
         "com.android.launcher3"
     )
+
+    private val pastDayCache = ConcurrentHashMap<Long, CachedDaySummary>()
+
+    fun clearCache() {
+        pastDayCache.clear()
+    }
 
     fun hasUsagePermission(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
@@ -82,6 +97,30 @@ object InsightsEngine {
         }
     }
 
+    private fun getOrQueryPastDay(
+        usm: UsageStatsManager,
+        dayStart: Long,
+        ownPkg: String
+    ): CachedDaySummary {
+        pastDayCache[dayStart]?.let { return it }
+
+        val hourlyScreen = LongArray(24)
+        val hourlyPickups = LongArray(24)
+        val perPkg = mutableMapOf<String, Long>()
+        collectDayEvents(usm, dayStart, dayStart + 86_400_000L, ownPkg, hourlyScreen, perPkg, hourlyPickups)
+
+        val summary = CachedDaySummary(
+            hourlyScreen = hourlyScreen,
+            hourlyPickups = hourlyPickups,
+            perPkg = perPkg,
+            totalScreenMs = hourlyScreen.sum(),
+            totalPickups = hourlyPickups.sum()
+        )
+        if (pastDayCache.size > 40) pastDayCache.clear()
+        pastDayCache[dayStart] = summary
+        return summary
+    }
+
     private fun computeToday(
         context: Context,
         usm: UsageStatsManager?,
@@ -93,7 +132,9 @@ object InsightsEngine {
     ): InsightsSnapshot {
         val now = System.currentTimeMillis()
         val dayStart = startOfDay(now)
-        val elapsedToday = (now - dayStart).coerceAtLeast(1L)
+        val calNow = Calendar.getInstance().apply { timeInMillis = now }
+        val currentHour = calNow.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+        val hourProgress = (calNow.get(Calendar.MINUTE) / 60f).coerceIn(0f, 1f)
 
         val screenBuckets = LongArray(24)
         val perPkg = mutableMapOf<String, Long>()
@@ -103,7 +144,6 @@ object InsightsEngine {
             collectDayEvents(usm, dayStart, now, ownPkg, screenBuckets, perPkg, usmPickupBuckets)
         }
 
-        // Baseline: average of previous 7 days up to this same time of day
         var screenDelta: Long? = null
         var pickupDelta: Int? = null
         if (hasPerm && usm != null) {
@@ -111,16 +151,19 @@ object InsightsEngine {
             var histDays = 0
             var histPickupSum = 0L
             for (d in 1..7) {
-                val s = dayStart - d * 86_400_000L
-                val e = s + elapsedToday
-                val b = LongArray(24)
-                val p = mutableMapOf<String, Long>()
-                val u = LongArray(24)
-                collectDayEvents(usm, s, e, ownPkg, b, p, u)
-                val dayTotal = b.sum()
-                if (dayTotal > 0L) {
-                    histScreenSum += dayTotal
-                    histPickupSum += u.sum()
+                val pastStart = dayStart - d * 86_400_000L
+                val past = getOrQueryPastDay(usm, pastStart, ownPkg)
+                if (past.totalScreenMs > 0L) {
+                    var upToNowScreen = 0L
+                    var upToNowPickups = 0L
+                    for (h in 0 until currentHour) {
+                        upToNowScreen += past.hourlyScreen[h]
+                        upToNowPickups += past.hourlyPickups[h]
+                    }
+                    upToNowScreen += (past.hourlyScreen[currentHour] * hourProgress).toLong()
+                    upToNowPickups += (past.hourlyPickups[currentHour] * hourProgress).toLong()
+                    histScreenSum += upToNowScreen
+                    histPickupSum += upToNowPickups
                     histDays++
                 }
             }
@@ -133,7 +176,6 @@ object InsightsEngine {
             }
         }
 
-        // Fallback to local hourly unlocks if UsageEvents had no keyguard/interactive events
         val localHourly = storage.getHourlyUnlocks(storage.dateKey(now))
         val pickupBuckets = LongArray(24) { h ->
             maxOf(usmPickupBuckets[h], localHourly[h].toLong())
@@ -188,12 +230,19 @@ object InsightsEngine {
 
             var dayPickups = storage.getUnlocksForDate(dk).toLong()
             if (hasPerm && usm != null) {
-                if (days <= 7 || dayOffset <= 2) {
+                if (dayOffset == 0) {
                     val hb = LongArray(24)
                     val up = LongArray(24)
                     collectDayEvents(usm, s, e, ownPkg, hb, perPkg, up)
                     screenBuckets[i] = hb.sum()
                     dayPickups = maxOf(dayPickups, up.sum())
+                } else if (days <= 7 || dayOffset <= 2) {
+                    val past = getOrQueryPastDay(usm, s, ownPkg)
+                    screenBuckets[i] = past.totalScreenMs
+                    dayPickups = maxOf(dayPickups, past.totalPickups)
+                    past.perPkg.forEach { (pkg, dur) ->
+                        perPkg[pkg] = (perPkg[pkg] ?: 0L) + dur
+                    }
                 } else {
                     val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, s, e).orEmpty()
                     var dayTotal = 0L
@@ -212,7 +261,6 @@ object InsightsEngine {
             pickupBuckets[i] = dayPickups
         }
 
-        // Previous period comparison (for Week)
         var screenDelta: Long? = null
         if (hasPerm && usm != null && days == 7) {
             val prevStart = todayStart - 13 * 86_400_000L
@@ -309,7 +357,6 @@ object InsightsEngine {
                 screenBuckets[i] = mTotal
             }
 
-            // Sum local unlocks & pauses for days in this month
             val iter = cal.clone() as Calendar
             var mPickups = 0L
             while (iter.timeInMillis < end) {
@@ -391,7 +438,6 @@ object InsightsEngine {
             }
         }
 
-        // Close any still-foreground sessions cleanly up to `end`
         for ((pkg, s) in activeStarts) {
             val dur = (end - s).coerceIn(0L, 2 * 3_600_000L)
             if (dur > 0L) {
@@ -440,7 +486,7 @@ object InsightsEngine {
         val pm = context.packageManager
 
         val list = perPkg.entries
-            .filter { it.value >= 10_000L } // ignore <10s noise
+            .filter { it.value >= 10_000L }
             .map { (pkg, dur) ->
                 if (pkg in pinned) ess += dur else nonEss += dur
                 val label = labelMap[pkg] ?: runCatching {

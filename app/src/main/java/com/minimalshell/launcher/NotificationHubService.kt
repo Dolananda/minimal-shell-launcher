@@ -7,6 +7,7 @@ import android.content.Context
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 data class NotificationEntry(
@@ -21,6 +22,8 @@ data class NotificationEntry(
 
 class NotificationHubService : NotificationListenerService() {
 
+    private val appLabelCache = ConcurrentHashMap<String, String>()
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
@@ -29,11 +32,13 @@ class NotificationHubService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        appLabelCache.clear()
         if (instance === this) instance = null
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        appLabelCache.clear()
         if (instance === this) instance = null
     }
 
@@ -45,9 +50,18 @@ class NotificationHubService : NotificationListenerService() {
         refreshSnapshot()
     }
 
+    private fun resolveAppLabel(pkg: String): String {
+        appLabelCache[pkg]?.let { return it }
+        val resolved = runCatching {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        }.getOrElse { pkg }
+        appLabelCache[pkg] = resolved
+        return resolved
+    }
+
     private fun refreshSnapshot() {
         val current = runCatching { activeNotifications }.getOrNull() ?: return
-        val pm = packageManager
         val list = current
             .filter { sbn ->
                 sbn.packageName != packageName &&
@@ -61,15 +75,10 @@ class NotificationHubService : NotificationListenerService() {
                     ?: extras?.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
                 if (title.isEmpty() && text.isEmpty()) return@mapNotNull null
 
-                val appLabel = runCatching {
-                    val ai = pm.getApplicationInfo(sbn.packageName, 0)
-                    pm.getApplicationLabel(ai).toString()
-                }.getOrElse { sbn.packageName }
-
                 NotificationEntry(
                     key = sbn.key,
                     packageName = sbn.packageName,
-                    appLabel = appLabel,
+                    appLabel = resolveAppLabel(sbn.packageName),
                     title = title,
                     text = text,
                     postTime = sbn.postTime,

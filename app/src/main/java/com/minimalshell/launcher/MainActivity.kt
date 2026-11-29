@@ -52,7 +52,6 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.text.SimpleDateFormat
-import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -94,11 +93,20 @@ class MainActivity : Activity() {
     private var lastDrawerQueryLength = 0
     private var activeInsightsRange = InsightsRange.TODAY
 
-    // Drawer pull-down-at-top tracking
+    // Home rearrange & full-screen swipe state
+    private var isRearrangingHome = false
+    private var homeTouchBlockedByStrip = false
+
+    // Drawer pull-down-at-top & A-Z scrubber state
     private var drawerDownX = 0f
     private var drawerDownY = 0f
     private var drawerWasAtTop = false
     private var drawerPullTriggered = false
+    private var lastScrubbedLetter: String? = null
+
+    // Settings scroll position preservation
+    private val settingsRowScrollMap = mutableMapOf<String, HorizontalScrollView>()
+    private val settingsRowSavedX = mutableMapOf<String, Int>()
 
     // Torch state
     private var cameraManager: CameraManager? = null
@@ -147,8 +155,14 @@ class MainActivity : Activity() {
     private lateinit var hubBadgeBtn: TextView
     private lateinit var settingsIconBtn: TextView
     private lateinit var glanceContainer: LinearLayout
+    private lateinit var rearrangeBanner: LinearLayout
+    private lateinit var rearrangeLabel: TextView
+    private lateinit var rearrangeDoneBtn: TextView
     private lateinit var essentialsContainer: LinearLayout
+    private lateinit var essentialsGridView: EssentialsGridView
+    private lateinit var essentialsEmptyText: TextView
     private lateinit var previewContainer: LinearLayout
+    private lateinit var chipScroll: HorizontalScrollView
     private lateinit var chipsContainer: LinearLayout
     private lateinit var commandBarContainer: LinearLayout
     private lateinit var commandInput: EditText
@@ -161,6 +175,7 @@ class MainActivity : Activity() {
     private lateinit var drawerSearchInput: EditText
     private lateinit var drawerListView: ListView
     private lateinit var azStrip: LinearLayout
+    private lateinit var azBubble: TextView
     private var drawerAdapter: ArrayAdapter<AppEntry>? = null
 
     // Notification Hub UI components
@@ -267,6 +282,15 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun isTouchInsideView(view: View, ev: MotionEvent): Boolean {
+        if (view.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val x = ev.rawX
+        val y = ev.rawY
+        return x >= loc[0] && x <= loc[0] + view.width && y >= loc[1] && y <= loc[1] + view.height
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!themedSheetOverlay.isVisible() &&
             keypadOverlay.visibility != View.VISIBLE &&
@@ -277,6 +301,22 @@ class MainActivity : Activity() {
                 super.dispatchTouchEvent(cancel)
                 cancel.recycle()
                 return true
+            }
+        } else if (isHomeVisible() && !isRearrangingHome) {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                homeTouchBlockedByStrip =
+                    isTouchInsideView(chipScroll, ev) || isTouchInsideView(commandBarContainer, ev)
+            }
+            if (!homeTouchBlockedByStrip) {
+                if (homeGestureDetector.onTouchEvent(ev)) {
+                    val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    return true
+                }
+            }
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                homeTouchBlockedByStrip = false
             }
         }
         return super.dispatchTouchEvent(ev)
@@ -419,6 +459,7 @@ class MainActivity : Activity() {
         when {
             keypadOverlay.visibility == View.VISIBLE -> keypadOverlay.dismiss(countAsAvoided = true)
             themedSheetOverlay.isVisible() -> themedSheetOverlay.dismiss()
+            isRearrangingHome -> setRearrangeMode(false)
             insightsView.visibility == View.VISIBLE -> showHome()
             settingsLayer.visibility == View.VISIBLE -> showHome()
             drawerLayer.visibility == View.VISIBLE -> showHome()
@@ -708,17 +749,17 @@ class MainActivity : Activity() {
 
         homeScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
-            setOnTouchListener { _, ev ->
-                homeGestureDetector.onTouchEvent(ev)
-                false
-            }
         }
 
         val scrollInner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(0, dp(10), 0, dp(16))
         }
 
@@ -726,12 +767,57 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
 
+        rearrangeBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+        }
+        rearrangeLabel = TextView(this).apply {
+            text = "DRAG APPS TO REARRANGE"
+            textSize = 11f
+            letterSpacing = 0.12f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        rearrangeDoneBtn = TextView(this).apply {
+            text = "Done"
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                setRearrangeMode(false)
+            }
+        }
+        rearrangeBanner.addView(rearrangeLabel)
+        rearrangeBanner.addView(rearrangeDoneBtn)
+
         essentialsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, dp(6), 0, dp(8))
         }
 
+        essentialsEmptyText = TextView(this).apply {
+            text = "Swipe up for All Apps, swipe right for Notification Hub. Long-press any app to pin essentials here."
+            textSize = 14f
+            visibility = View.GONE
+            setPadding(dp(2), dp(12), dp(2), dp(12))
+        }
+
+        essentialsGridView = EssentialsGridView(this)
+        essentialsContainer.addView(essentialsEmptyText, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        essentialsContainer.addView(essentialsGridView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
         scrollInner.addView(glanceContainer)
+        scrollInner.addView(rearrangeBanner, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) })
         scrollInner.addView(essentialsContainer)
         homeScroll.addView(scrollInner)
         homeLayer.addView(homeScroll)
@@ -746,7 +832,7 @@ class MainActivity : Activity() {
         ).apply { bottomMargin = dp(8) }
         homeLayer.addView(previewContainer, previewLp)
 
-        val chipScroll = HorizontalScrollView(this).apply {
+        chipScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
         chipsContainer = LinearLayout(this).apply {
@@ -889,7 +975,29 @@ class MainActivity : Activity() {
 
         bodyRow.addView(drawerListView)
         bodyRow.addView(azStrip)
-        drawerLayer.addView(bodyRow)
+
+        val drawerBodyFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        bodyRow.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        drawerBodyFrame.addView(bodyRow)
+
+        azBubble = TextView(this).apply {
+            textSize = 24f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            alpha = 0f
+            elevation = dp(6).toFloat()
+        }
+        drawerBodyFrame.addView(azBubble, FrameLayout.LayoutParams(
+            dp(54), dp(54), Gravity.END or Gravity.CENTER_VERTICAL
+        ).apply { rightMargin = dp(38) })
+
+        drawerLayer.addView(drawerBodyFrame)
     }
 
     private fun handleDrawerPullToSearch(ev: MotionEvent) {
@@ -1076,6 +1184,23 @@ class MainActivity : Activity() {
         hubClearBtn.typeface = currentUiFont()
         hubCloseBtn.setTextColor(activeTheme.textPrimary)
 
+        rearrangeBanner.background = roundedDrawable(
+            activeTheme.surface, activeTheme.accent, minOf(radius, 12), 1
+        )
+        rearrangeLabel.setTextColor(activeTheme.textPrimary)
+        rearrangeLabel.typeface = currentMonoBoldFont()
+        rearrangeDoneBtn.setTextColor(activeTheme.accentText)
+        rearrangeDoneBtn.typeface = currentBoldFont()
+        rearrangeDoneBtn.background = themeAccentDrawable(activeTheme, minOf(radius, 10))
+
+        essentialsEmptyText.setTextColor(activeTheme.textSecondary)
+        essentialsEmptyText.typeface = currentUiFont()
+
+        azBubble.setTextColor(activeTheme.accentText)
+        azBubble.typeface = currentMonoBoldFont()
+        azBubble.background = roundedDrawable(activeTheme.accent, Color.TRANSPARENT, minOf(radius, 14), 0)
+
+        essentialsGridView.clearRenderCache()
         renderQuickChips()
         renderGlance()
         renderEssentials()
@@ -1214,9 +1339,11 @@ class MainActivity : Activity() {
 
     private fun renderGlance() {
         glanceContainer.removeAllViews()
-        val tasks = storage.getTasks()
+        val allTasks = storage.getTasks()
+        val sortedTasks = allTasks.sortedBy { it.done }
+        val doneCount = allTasks.count { it.done }
         val notes = storage.getNotes()
-        if (tasks.isEmpty() && notes.isEmpty()) return
+        if (sortedTasks.isEmpty() && notes.isEmpty()) return
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1226,7 +1353,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
 
-        tasks.take(5).forEach { task ->
+        sortedTasks.take(5).forEach { task ->
             val row = TextView(this).apply {
                 text = (if (task.done) "☑  " else "☐  ") + task.text
                 textSize = 14f
@@ -1235,6 +1362,7 @@ class MainActivity : Activity() {
                 if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
                 setPadding(0, dp(5), 0, dp(5))
                 setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     storage.toggleTask(task.id)
                     renderGlance()
                 }
@@ -1265,109 +1393,75 @@ class MainActivity : Activity() {
             card.addView(row)
         }
 
+        if (doneCount > 0) {
+            val clearDone = TextView(this).apply {
+                text = "Clear done ($doneCount)"
+                textSize = 11.5f
+                typeface = currentMonoBoldFont()
+                setTextColor(activeTheme.accent)
+                gravity = Gravity.END
+                setPadding(dp(8), dp(6), 0, dp(2))
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    storage.saveTasks(storage.getTasks().filterNot { it.done })
+                    renderGlance()
+                }
+            }
+            card.addView(clearDone, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.END })
+        }
+
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(12) }
         glanceContainer.addView(card, lp)
     }
 
+    private fun setRearrangeMode(enabled: Boolean) {
+        if (isRearrangingHome == enabled) return
+        isRearrangingHome = enabled
+        rearrangeBanner.visibility = if (enabled) View.VISIBLE else View.GONE
+        essentialsGridView.clearRenderCache()
+        renderEssentials()
+    }
+
     private fun renderEssentials() {
-        essentialsContainer.removeAllViews()
         val pinnedPkgs = storage.getPinnedPackages()
         val appMap = allApps.associateBy { it.packageName }
         val pinnedApps = pinnedPkgs.mapNotNull { appMap[it] }
 
         if (pinnedApps.isEmpty()) {
-            val empty = TextView(this).apply {
-                text = "Swipe up for All Apps, swipe right for Notification Hub. Long-press any app to pin essentials here."
-                textSize = 14f
-                typeface = currentUiFont()
-                setTextColor(activeTheme.textSecondary)
-                setPadding(dp(2), dp(12), dp(2), dp(12))
-            }
-            essentialsContainer.addView(empty)
+            if (isRearrangingHome) setRearrangeMode(false)
+            essentialsEmptyText.visibility = View.VISIBLE
+            essentialsGridView.visibility = View.GONE
             return
         }
 
-        val cols = storage.homeGridColumns
-        val iconSizeDp = if (cols == 3) 56 else 48
-        val style = storage.iconStyle
-        val shape = storage.iconShape
-        val uiFont = currentUiFont()
-        val customIcons = storage.getCustomIcons()
-        val customExtIcons = storage.getCustomExternalIcons()
-        val extPack = activeExternalPack()
-        val tintExt = activeTintExternal()
-        val framedExt = activeFramedExternal()
+        essentialsEmptyText.visibility = View.GONE
+        essentialsGridView.visibility = View.VISIBLE
+        rearrangeBanner.visibility = if (isRearrangingHome) View.VISIBLE else View.GONE
 
-        val rows = pinnedApps.chunked(cols)
-        rows.forEach { rowApps ->
-            val rowLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(6), 0, dp(10))
+        essentialsGridView.bind(
+            apps = pinnedApps,
+            cols = storage.homeGridColumns,
+            theme = activeTheme,
+            uiFont = currentUiFont(),
+            iconCache = iconCache,
+            extPack = activeExternalPack(),
+            tintExt = activeTintExternal(),
+            framedExt = activeFramedExternal(),
+            customExtIcons = storage.getCustomExternalIcons(),
+            customBuiltInIcons = storage.getCustomIcons(),
+            builtInStyle = storage.iconStyle,
+            iconShape = storage.iconShape,
+            rearrangeMode = isRearrangingHome,
+            onClick = { app -> launchDirectly(app) },
+            onLongClick = { app -> showAppOptionsDialog(app) },
+            onReordered = { newOrder ->
+                storage.savePinnedPackages(newOrder)
             }
-
-            rowApps.forEach { app ->
-                val cell = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    background = themeTilePressDrawable(activeTheme)
-                    setPadding(dp(4), dp(6), dp(4), dp(6))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    setOnClickListener { launchDirectly(app) }
-                    setOnLongClickListener {
-                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        showAppOptionsDialog(app)
-                        true
-                    }
-                }
-
-                val iconView = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                }
-                val iconLp = LinearLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp))
-                cell.addView(iconView, iconLp)
-                iconCache.bindAppIcon(
-                    imageView = iconView,
-                    packageName = app.packageName,
-                    activityName = app.activityName,
-                    originalLabel = app.originalLabel,
-                    displayLabel = app.label,
-                    externalPackPkg = extPack,
-                    tintExternal = tintExt,
-                    framedExternal = framedExt,
-                    customExternalDrawable = extPack?.let { customExtIcons["$it|${app.packageName}"] },
-                    customBuiltInIconKey = customIcons[app.packageName],
-                    sizeDp = iconSizeDp,
-                    theme = activeTheme,
-                    builtInIconStyle = style,
-                    iconShape = shape
-                )
-
-                val labelView = TextView(this).apply {
-                    text = app.label
-                    textSize = 11.5f
-                    typeface = uiFont
-                    setTextColor(activeTheme.textPrimary)
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(dp(2), dp(6), dp(2), 0)
-                }
-                cell.addView(labelView, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ))
-
-                rowLayout.addView(cell)
-            }
-
-            repeat(cols - rowApps.size) {
-                rowLayout.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            }
-
-            essentialsContainer.addView(rowLayout)
-        }
+        )
     }
 
     private fun updateCommandPreview(raw: String, allowAutoLaunch: Boolean = false) {
@@ -1964,12 +2058,54 @@ class MainActivity : Activity() {
             azStrip.addView(tv)
         }
         azStrip.setOnTouchListener { v, event ->
-            if (event.action == MotionEvent.ACTION_MOVE || event.action == MotionEvent.ACTION_DOWN) {
-                val idx = ((event.y / v.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
-                jumpToLetter(letters[idx])
-                true
-            } else false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    val idx = ((event.y / v.height.coerceAtLeast(1)) * letters.size)
+                        .toInt()
+                        .coerceIn(0, letters.lastIndex)
+                    val letter = letters[idx]
+                    if (letter != lastScrubbedLetter) {
+                        lastScrubbedLetter = letter
+                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        jumpToLetter(letter)
+                        showAzBubble(letter)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    lastScrubbedLetter = null
+                    hideAzBubble()
+                    true
+                }
+                else -> false
+            }
         }
+    }
+
+    private fun showAzBubble(letter: String) {
+        azBubble.text = letter
+        azBubble.animate().cancel()
+        if (azBubble.visibility != View.VISIBLE) {
+            azBubble.alpha = 0f
+            azBubble.scaleX = 0.85f
+            azBubble.scaleY = 0.85f
+            azBubble.visibility = View.VISIBLE
+        }
+        azBubble.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(90L)
+            .start()
+    }
+
+    private fun hideAzBubble() {
+        azBubble.animate().cancel()
+        azBubble.animate()
+            .alpha(0f)
+            .setDuration(140L)
+            .withEndAction { azBubble.visibility = View.GONE }
+            .start()
     }
 
     private fun jumpToLetter(letter: String) {
@@ -2128,6 +2264,7 @@ class MainActivity : Activity() {
 
     private fun openInsights() {
         hideKeyboard()
+        if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
         loadInsights(activeInsightsRange)
         showOverlayLayer(insightsView, fromOffsetX = 0f, fromOffsetY = dp(18).toFloat())
@@ -2180,18 +2317,10 @@ class MainActivity : Activity() {
 
         val actions = mutableListOf<SheetAction>()
         if (isPinned) {
-            if (pinnedIdx > 0) {
-                actions.add(SheetAction("Move Earlier") {
-                    Collections.swap(pinned, pinnedIdx, pinnedIdx - 1)
-                    storage.savePinnedPackages(pinned)
-                    renderEssentials()
-                })
-            }
-            if (pinnedIdx < pinned.lastIndex) {
-                actions.add(SheetAction("Move Later") {
-                    Collections.swap(pinned, pinnedIdx, pinnedIdx + 1)
-                    storage.savePinnedPackages(pinned)
-                    renderEssentials()
+            if (pinned.size > 1) {
+                actions.add(SheetAction("Rearrange Apps", accent = true) {
+                    if (!isHomeVisible()) showHome()
+                    setRearrangeMode(true)
                 })
             }
             actions.add(SheetAction("Unpin from Home") {
@@ -2586,6 +2715,7 @@ class MainActivity : Activity() {
 
     private fun openDrawer() {
         hideKeyboard()
+        if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
         drawerSearchInput.setText("")
         refreshDrawerList("")
@@ -2594,6 +2724,7 @@ class MainActivity : Activity() {
 
     private fun openHub() {
         hideKeyboard()
+        if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
         renderHubContent()
         showOverlayLayer(hubLayer, fromOffsetX = -dp(24).toFloat(), fromOffsetY = 0f)
@@ -2601,7 +2732,10 @@ class MainActivity : Activity() {
 
     private fun openSettings() {
         hideKeyboard()
+        if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
+        settingsLayer.scrollTo(0, 0)
+        settingsRowSavedX.clear()
         refreshInstalledIconPacks()
         renderSettingsScreen()
         showOverlayLayer(settingsLayer, fromOffsetX = 0f, fromOffsetY = dp(18).toFloat())
@@ -2635,6 +2769,11 @@ class MainActivity : Activity() {
     }
 
     private fun renderSettingsScreen() {
+        val savedScrollY = settingsLayer.scrollY
+        settingsRowScrollMap.forEach { (key, hsv) ->
+            settingsRowSavedX[key] = hsv.scrollX
+        }
+        settingsRowScrollMap.clear()
         settingsContent.removeAllViews()
 
         val topRow = LinearLayout(this).apply {
@@ -2751,7 +2890,7 @@ class MainActivity : Activity() {
 
         // Built-In Niagara-Style Icon Styles (Zero External Downloads Needed!)
         addSectionTitle("ICON STYLE")
-        settingsContent.addView(makeChipSelectorRow(IconStyles.ALL, storage.iconStyle) { id ->
+        settingsContent.addView(makeChipSelectorRow("icon_style", IconStyles.ALL, storage.iconStyle) { id ->
             storage.iconStyle = id
             // Switching built-in icon style clears any external pack override on this theme so change is immediate
             if (activeExternalPack() != null) storage.setThemeIconPack(activeTheme.id, null)
@@ -2761,7 +2900,7 @@ class MainActivity : Activity() {
         })
 
         addSectionTitle("ICON SHAPE")
-        settingsContent.addView(makeChipSelectorRow(IconShapes.ALL, storage.iconShape) { id ->
+        settingsContent.addView(makeChipSelectorRow("icon_shape", IconShapes.ALL, storage.iconShape) { id ->
             storage.iconShape = id
             iconCache.invalidate()
             renderEssentials()
@@ -2775,7 +2914,7 @@ class MainActivity : Activity() {
         if (FontManager.hasCustomFont(this)) {
             fontOptions.add(FontOverrides.CUSTOM to "Imported Font")
         }
-        settingsContent.addView(makeFontChipSelectorRow(fontOptions, storage.fontOverride) { id ->
+        settingsContent.addView(makeFontChipSelectorRow("font_style", fontOptions, storage.fontOverride) { id ->
             storage.fontOverride = id
             applyThemeToUI()
             renderSettingsScreen()
@@ -2801,7 +2940,7 @@ class MainActivity : Activity() {
             val packOptions = mutableListOf<Pair<String, String>>()
             packOptions.add("" to "Use Built-In")
             installedIconPacks.forEach { packOptions.add(it.packageName to it.label) }
-            settingsContent.addView(makeChipSelectorRow(packOptions, activePackPkg.orEmpty()) { chosenPkg ->
+            settingsContent.addView(makeChipSelectorRow("ext_pack", packOptions, activePackPkg.orEmpty()) { chosenPkg ->
                 val pkgOrNull = chosenPkg.takeIf { it.isNotBlank() }
                 storage.setThemeIconPack(activeTheme.id, pkgOrNull)
                 if (pkgOrNull != null) {
@@ -2826,7 +2965,7 @@ class MainActivity : Activity() {
                     renderEssentials()
                     refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
                 })
-                settingsContent.addView(makeChipSelectorRow(IconFrameModes.ALL, storage.externalIconFrame) { mode ->
+                settingsContent.addView(makeChipSelectorRow("ext_frame", IconFrameModes.ALL, storage.externalIconFrame) { mode ->
                     storage.externalIconFrame = mode
                     iconCache.invalidate()
                     renderEssentials()
@@ -2839,7 +2978,7 @@ class MainActivity : Activity() {
         // Home Grid & Clock
         addSectionTitle("HOME LAYOUT")
         val gridColsOpts = listOf("4" to "4 Columns", "3" to "3 Columns")
-        settingsContent.addView(makeChipSelectorRow(gridColsOpts, storage.homeGridColumns.toString()) { id ->
+        settingsContent.addView(makeChipSelectorRow("grid_cols", gridColsOpts, storage.homeGridColumns.toString()) { id ->
             storage.homeGridColumns = id.toIntOrNull() ?: 4
             renderEssentials()
             renderSettingsScreen()
@@ -3018,9 +3157,14 @@ class MainActivity : Activity() {
             background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         })
+
+        if (savedScrollY > 0) {
+            settingsLayer.post { settingsLayer.scrollTo(0, savedScrollY) }
+        }
     }
 
     private fun makeFontChipSelectorRow(
+        scrollKey: String,
         options: List<Pair<String, String>>,
         selectedId: String,
         onSelect: (String) -> Unit
@@ -3028,6 +3172,9 @@ class MainActivity : Activity() {
         val scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
+        settingsRowScrollMap[scrollKey] = scroll
+        val savedX = settingsRowSavedX[scrollKey] ?: 0
+        if (savedX > 0) scroll.post { scroll.scrollTo(savedX, 0) }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(2), 0, dp(8))
@@ -3057,6 +3204,7 @@ class MainActivity : Activity() {
     }
 
     private fun makeChipSelectorRow(
+        scrollKey: String,
         options: List<Pair<String, String>>,
         selectedId: String,
         onSelect: (String) -> Unit
@@ -3064,6 +3212,9 @@ class MainActivity : Activity() {
         val scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
+        settingsRowScrollMap[scrollKey] = scroll
+        val savedX = settingsRowSavedX[scrollKey] ?: 0
+        if (savedX > 0) scroll.post { scroll.scrollTo(savedX, 0) }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(2), 0, dp(6))

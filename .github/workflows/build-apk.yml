@@ -30,7 +30,20 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/minimalshell-release.jks"
+            echo "KEYSTORE_PATH=${{ runner.temp }}/minimalshell-release.jks" >> "$GITHUB_ENV"
+          fi
+
       - name: Build optimized Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
       - name: Publish APK to GitHub Releases

@@ -48,7 +48,7 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
         appView.setPadding(0, context.dp(6), 0, context.dp(14))
 
         codeDisplay.textSize = 30f
-        codeDisplay.typeface = theme.monoBoldTypeface(context)
+        codeDisplay.typeface = FontManager.monoTypeface(context, bold = true)
         codeDisplay.letterSpacing = 0.25f
         codeDisplay.gravity = Gravity.CENTER
         codeDisplay.setPadding(context.dp(16), context.dp(10), context.dp(16), context.dp(10))

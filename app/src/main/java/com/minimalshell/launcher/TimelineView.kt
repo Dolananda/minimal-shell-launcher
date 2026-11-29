@@ -674,7 +674,7 @@ class TimelineView(
                 setTextColor(theme.textPrimary)
             })
             emptyBox.addView(TextView(context).apply {
-                text = "Tap + Add to plan for this day, or type "- Meeting by 10am" on Home."
+                text = "Tap + Add to plan for this day, or type \"- Meeting by 10am\" on Home."
                 textSize = 12.5f
                 typeface = uiFont
                 gravity = Gravity.CENTER

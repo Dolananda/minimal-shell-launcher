@@ -1450,7 +1450,7 @@ class MainActivity : Activity() {
             hideKeyboard()
             keypadOverlay.show(
                 appName = app.label,
-                activeTheme = theme,
+                theme = activeTheme,
                 onSuccess = { launchDirectly(app) },
                 onCancel = { storage.incrementPausedAvoided() }
             )

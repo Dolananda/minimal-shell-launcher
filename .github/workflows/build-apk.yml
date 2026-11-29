@@ -1,9 +1,15 @@
-name: Build MinimalShell APK
+name: Release MinimalShell APK
 
 on:
   push:
-    branches: [ main, master ]
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to release (e.g. v1.2.0)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -30,6 +36,15 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Resolve release tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
       - name: Decode release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -46,20 +61,27 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish versioned APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: build-${{ github.run_number }}
         run: |
-          APK_OUT="MinimalShell-${TAG}.apk"
+          APK_OUT="MinimalShell-${RELEASE_TAG}.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_OUT" --clobber
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK_OUT" --clobber
           else
-            gh release create "$TAG" "$APK_OUT" \
-              --target "${{ github.sha }}" \
-              --title "MinimalShell (${TAG})" \
-              --notes "Automated release APK from commit ${{ github.sha }}" \
-              --latest
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              gh release create "$RELEASE_TAG" "$APK_OUT" \
+                --target "${{ github.sha }}" \
+                --title "MinimalShell ${RELEASE_TAG}" \
+                --generate-notes \
+                --prerelease
+            else
+              gh release create "$RELEASE_TAG" "$APK_OUT" \
+                --target "${{ github.sha }}" \
+                --title "MinimalShell ${RELEASE_TAG}" \
+                --generate-notes \
+                --latest
+            fi
           fi

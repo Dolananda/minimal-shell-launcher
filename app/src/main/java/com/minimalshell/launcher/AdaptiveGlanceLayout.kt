@@ -1,6 +1,15 @@
 package com.minimalshell.launcher
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.StaticLayout
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -282,5 +291,220 @@ class AdaptiveGlanceLayout(context: Context) : LinearLayout(context) {
         if (nCard != null) totalH += nCard.measuredHeight + cardGapPx
 
         setMeasuredDimension(availWidth, totalH)
+    }
+}
+
+/**
+ * 2-line truncating text block for Home To-Do tasks and Notes.
+ * - Fits <= 2 lines naturally with zero overhead.
+ * - When > 2 lines and collapsed: cleanly trims line 2 and places a small themed [...] box right at the end of line 2.
+ * - When > 2 lines and expanded: shows full text and places a small themed [<-] box right at the end of the final line.
+ */
+class ExpandableGlanceText(context: Context) : ViewGroup(context) {
+
+    private val textView = TextView(context)
+    private val toggleTouchWrap = FrameLayout(context)
+    private val toggleBox = FrameLayout(context)
+    private val toggleIcon = ImageView(context)
+
+    private var fullText: String = ""
+    private var isExpanded: Boolean = false
+    private var maxCollapsedLines: Int = 2
+    private var showToggle: Boolean = false
+    private var btnX: Int = 0
+    private var btnY: Int = 0
+    private val lineSpacingPx: Float = context.dp(2).toFloat()
+
+    private var onToggleExpand: (() -> Unit)? = null
+    private var onLongPressCallback: (() -> Boolean)? = null
+
+    init {
+        clipChildren = false
+        clipToPadding = false
+
+        textView.setLineSpacing(lineSpacingPx, 1f)
+        textView.includeFontPadding = true
+        addView(textView)
+
+        toggleTouchWrap.visibility = View.GONE
+        toggleTouchWrap.setPadding(context.dp(4), context.dp(3), context.dp(4), context.dp(3))
+        toggleTouchWrap.setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            onToggleExpand?.invoke()
+        }
+        toggleTouchWrap.setOnLongClickListener {
+            onLongPressCallback?.invoke() ?: false
+        }
+
+        toggleIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+        toggleBox.addView(
+            toggleIcon,
+            FrameLayout.LayoutParams(context.dp(13), context.dp(13), Gravity.CENTER)
+        )
+        toggleTouchWrap.addView(
+            toggleBox,
+            FrameLayout.LayoutParams(context.dp(26), context.dp(17), Gravity.CENTER)
+        )
+        addView(toggleTouchWrap)
+    }
+
+    fun bind(
+        text: String,
+        expanded: Boolean,
+        textSizeSp: Float,
+        typeface: Typeface,
+        textColor: Int,
+        strikeThrough: Boolean,
+        theme: LauncherTheme,
+        iconBitmap: Bitmap,
+        contentDesc: String,
+        onToggle: () -> Unit,
+        onLongPress: (() -> Boolean)? = null
+    ) {
+        fullText = text
+        isExpanded = expanded
+        onToggleExpand = onToggle
+        onLongPressCallback = onLongPress
+
+        textView.textSize = textSizeSp
+        textView.typeface = typeface
+        textView.setTextColor(textColor)
+        textView.paintFlags = if (strikeThrough) {
+            textView.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+        } else {
+            textView.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
+        }
+
+        val boxRadius = minOf(theme.cornerRadiusDp, 6)
+        val pressedFill = blendColors(theme.bg, theme.accent, if (theme.isLight) 0.18f else 0.24f)
+        toggleBox.background = context.pressableDrawable(
+            fillColor = theme.bg,
+            strokeColor = theme.border,
+            pressedFillColor = pressedFill,
+            pressedStrokeColor = theme.accent,
+            radiusDp = boxRadius,
+            strokeDp = 1
+        )
+        toggleIcon.setImageBitmap(iconBitmap)
+        toggleTouchWrap.contentDescription = contentDesc
+        requestLayout()
+    }
+
+    private fun buildLayout(src: CharSequence, widthPx: Int): StaticLayout =
+        StaticLayout.Builder.obtain(src, 0, src.length, textView.paint, widthPx.coerceAtLeast(1))
+            .setLineSpacing(lineSpacingPx, 1f)
+            .setIncludePad(true)
+            .build()
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val availW = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(1)
+        val wSpec = MeasureSpec.makeMeasureSpec(availW, MeasureSpec.EXACTLY)
+        val unspecH = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+
+        toggleTouchWrap.measure(MeasureSpec.makeMeasureSpec(availW, MeasureSpec.AT_MOST), unspecH)
+        val btnW = toggleTouchWrap.measuredWidth
+        val btnH = toggleTouchWrap.measuredHeight
+        val gapPx = context.dp(2)
+
+        val fullLayout = buildLayout(fullText, availW)
+        val overflows = fullLayout.lineCount > maxCollapsedLines
+
+        if (!overflows) {
+            showToggle = false
+            toggleTouchWrap.visibility = View.GONE
+            if (textView.text?.toString() != fullText) {
+                textView.text = fullText
+            }
+            textView.measure(wSpec, unspecH)
+            setMeasuredDimension(
+                availW + paddingLeft + paddingRight,
+                textView.measuredHeight + paddingTop + paddingBottom
+            )
+            return
+        }
+
+        showToggle = true
+        toggleTouchWrap.visibility = View.VISIBLE
+
+        if (!isExpanded) {
+            val line1Start = fullLayout.getLineStart(1)
+            val line1End = fullLayout.getLineEnd(1)
+            val line1Text = fullText.substring(0, line1Start).trimEnd('\n', '\r', ' ', '\t')
+            val rawLine2 = fullText.substring(line1Start, line1End).trimEnd('\n', '\r')
+
+            val maxLine2W = (availW - btnW - gapPx).coerceAtLeast(context.dp(24))
+            val fit = textView.paint.breakText(rawLine2, true, maxLine2W.toFloat(), null)
+            var line2Text = rawLine2.substring(0, fit.coerceIn(0, rawLine2.length))
+            if (fit < rawLine2.length) {
+                val lastSpace = line2Text.lastIndexOf(' ')
+                if (lastSpace > (line2Text.length * 0.55f).toInt()) {
+                    line2Text = line2Text.substring(0, lastSpace)
+                }
+            }
+            line2Text = line2Text.trimEnd(' ', '\t', ',', ';', ':')
+
+            val truncated = "$line1Text\n$line2Text"
+            if (textView.text?.toString() != truncated) {
+                textView.text = truncated
+            }
+            textView.measure(wSpec, unspecH)
+
+            val dispLayout = textView.layout ?: buildLayout(truncated, availW)
+            val lastIdx = (dispLayout.lineCount - 1).coerceAtLeast(0)
+            val lineRight = if (line2Text.isEmpty()) 0f else dispLayout.getLineRight(lastIdx)
+            val lineCenterY = (dispLayout.getLineTop(lastIdx) + dispLayout.getLineBottom(lastIdx)) / 2
+
+            btnX = (paddingLeft + lineRight.toInt() + gapPx)
+                .coerceAtMost(paddingLeft + availW - btnW)
+                .coerceAtLeast(paddingLeft)
+            btnY = (paddingTop + lineCenterY - btnH / 2).coerceAtLeast(paddingTop)
+
+            val totalH = maxOf(
+                textView.measuredHeight + paddingTop + paddingBottom,
+                btnY + btnH + paddingBottom
+            )
+            setMeasuredDimension(availW + paddingLeft + paddingRight, totalH)
+        } else {
+            if (textView.text?.toString() != fullText) {
+                textView.text = fullText
+            }
+            textView.measure(wSpec, unspecH)
+
+            val dispLayout = textView.layout ?: fullLayout
+            val lastIdx = (dispLayout.lineCount - 1).coerceAtLeast(0)
+            val lineRight = dispLayout.getLineRight(lastIdx)
+            val lineCenterY = (dispLayout.getLineTop(lastIdx) + dispLayout.getLineBottom(lastIdx)) / 2
+
+            val totalH = if (lineRight + gapPx + btnW <= availW) {
+                btnX = (paddingLeft + lineRight.toInt() + gapPx).coerceAtLeast(paddingLeft)
+                btnY = (paddingTop + lineCenterY - btnH / 2).coerceAtLeast(paddingTop)
+                maxOf(
+                    textView.measuredHeight + paddingTop + paddingBottom,
+                    btnY + btnH + paddingBottom
+                )
+            } else {
+                btnX = paddingLeft
+                btnY = paddingTop + textView.measuredHeight + context.dp(2)
+                btnY + btnH + paddingBottom
+            }
+            setMeasuredDimension(availW + paddingLeft + paddingRight, totalH)
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        textView.layout(
+            paddingLeft,
+            paddingTop,
+            paddingLeft + textView.measuredWidth,
+            paddingTop + textView.measuredHeight
+        )
+        if (showToggle && toggleTouchWrap.visibility == View.VISIBLE) {
+            toggleTouchWrap.layout(
+                btnX,
+                btnY,
+                btnX + toggleTouchWrap.measuredWidth,
+                btnY + toggleTouchWrap.measuredHeight
+            )
+        }
     }
 }

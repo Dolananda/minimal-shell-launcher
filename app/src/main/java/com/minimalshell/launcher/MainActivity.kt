@@ -103,6 +103,7 @@ class MainActivity : Activity() {
     private var homeCanScrollUpAtDown = false
     private var homeCanScrollDownAtDown = false
     private var homeTouchOnHeader = false
+    private val expandedTaskIds = mutableSetOf<Long>()
     private val expandedNoteIds = mutableSetOf<Long>()
 
     // Pending direct-uninstall tracking for post-uninstall themed trash toast
@@ -1632,6 +1633,10 @@ class MainActivity : Activity() {
         val allTasks = storage.getTasks()
         val notes = storage.getNotes()
         val radius = minOf(activeTheme.cornerRadiusDp, 14)
+        val activeIconStyle = IconStyles.resolve(storage.iconStyle, activeTheme)
+        val glyphPx = dp(13).coerceAtLeast(13)
+        val ellipsisBmp = bundledIconEngine.renderUiGlyph("ellipsis", glyphPx, activeTheme, activeIconStyle, activeTheme.accent)
+        val collapseBmp = bundledIconEngine.renderUiGlyph("collapse_left", glyphPx, activeTheme, activeIconStyle, activeTheme.accent)
 
         // 1. Home Upcoming / Due Timeline Event Reminder Card
         var upcomingCardView: View? = null
@@ -1716,6 +1721,7 @@ class MainActivity : Activity() {
             val trailing = if (doneCount > 0) {
                 "Clear done ($doneCount)" to {
                     val removedDone = storage.getTasks().filter { it.done }
+                    removedDone.forEach { expandedTaskIds.remove(it.id) }
                     storage.saveTasks(storage.getTasks().filterNot { it.done })
                     renderGlance()
                     showToast(
@@ -1739,6 +1745,7 @@ class MainActivity : Activity() {
             }
 
             sortedTasks.forEachIndexed { idx, task ->
+                val isTaskExpanded = task.id in expandedTaskIds
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.TOP
@@ -1755,15 +1762,30 @@ class MainActivity : Activity() {
                     }
                 }
 
-                row.addView(TextView(this).apply {
-                    text = (if (task.done) "☑  " else "☐  ") + task.text
-                    textSize = scaledSp(14f)
-                    typeface = currentUiFont()
-                    setTextColor(if (task.done) activeTheme.textSecondary else activeTheme.textPrimary)
-                    if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
-                    setLineSpacing(dp(2).toFloat(), 1f)
+                val taskBlock = ExpandableGlanceText(this).apply {
+                    bind(
+                        text = (if (task.done) "☑  " else "☐  ") + task.text,
+                        expanded = isTaskExpanded,
+                        textSizeSp = scaledSp(14f),
+                        typeface = currentUiFont(),
+                        textColor = if (task.done) activeTheme.textSecondary else activeTheme.textPrimary,
+                        strikeThrough = task.done,
+                        theme = activeTheme,
+                        iconBitmap = if (isTaskExpanded) collapseBmp else ellipsisBmp,
+                        contentDesc = if (isTaskExpanded) "Collapse task" else "Expand task",
+                        onToggle = {
+                            if (isTaskExpanded) expandedTaskIds.remove(task.id) else expandedTaskIds.add(task.id)
+                            renderGlance()
+                        },
+                        onLongPress = {
+                            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            showTaskOptionsSheet(task)
+                            true
+                        }
+                    )
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                })
+                }
+                row.addView(taskBlock)
 
                 val sched = task.scheduledAt
                 if (sched != null) {
@@ -1808,19 +1830,11 @@ class MainActivity : Activity() {
             }
 
             notes.forEachIndexed { idx, note ->
-                val isLongNote = note.text.length > 220 || note.text.count { it == '\n' } >= 4
                 val isExpanded = note.id in expandedNoteIds
 
                 val noteBox = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(0, dp(6), 0, dp(6))
-                    setOnClickListener {
-                        if (isLongNote) {
-                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            if (isExpanded) expandedNoteIds.remove(note.id) else expandedNoteIds.add(note.id)
-                            renderGlance()
-                        }
-                    }
                     setOnLongClickListener {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         showNoteOptionsSheet(note)
@@ -1828,27 +1842,32 @@ class MainActivity : Activity() {
                     }
                 }
 
-                noteBox.addView(TextView(this).apply {
-                    text = note.text
-                    textSize = scaledSp(13.5f)
-                    typeface = currentUiFont()
-                    setTextColor(activeTheme.textPrimary)
-                    setLineSpacing(dp(2).toFloat(), 1f)
-                    if (isLongNote && !isExpanded) {
-                        maxLines = 5
-                        ellipsize = TextUtils.TruncateAt.END
-                    }
-                })
-
-                if (isLongNote) {
-                    noteBox.addView(TextView(this).apply {
-                        text = if (isExpanded) "Show less" else "Read more"
-                        textSize = 11f
-                        typeface = currentMonoBoldFont()
-                        setTextColor(activeTheme.accent)
-                        setPadding(0, dp(4), 0, 0)
-                    })
+                val noteBlock = ExpandableGlanceText(this).apply {
+                    bind(
+                        text = note.text,
+                        expanded = isExpanded,
+                        textSizeSp = scaledSp(13.5f),
+                        typeface = currentUiFont(),
+                        textColor = activeTheme.textPrimary,
+                        strikeThrough = false,
+                        theme = activeTheme,
+                        iconBitmap = if (isExpanded) collapseBmp else ellipsisBmp,
+                        contentDesc = if (isExpanded) "Collapse note" else "Expand note",
+                        onToggle = {
+                            if (isExpanded) expandedNoteIds.remove(note.id) else expandedNoteIds.add(note.id)
+                            renderGlance()
+                        },
+                        onLongPress = {
+                            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            showNoteOptionsSheet(note)
+                            true
+                        }
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
                 }
+                noteBox.addView(noteBlock)
 
                 notesListCol.addView(noteBox)
 
@@ -3001,6 +3020,7 @@ class MainActivity : Activity() {
         }
         actions.add(SheetAction("Delete task") {
             val removedTask = task
+            expandedTaskIds.remove(removedTask.id)
             storage.deleteTask(removedTask.id)
             renderGlance()
             if (timelineView.visibility == View.VISIBLE) renderTimeline()

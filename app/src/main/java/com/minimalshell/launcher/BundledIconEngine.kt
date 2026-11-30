@@ -406,6 +406,21 @@ class BundledIconEngine(private val context: Context) {
                     canvas.drawLine(w * 0.43f, w * 0.44f, w * 0.43f, w * 0.70f, stroke)
                     canvas.drawLine(w * 0.57f, w * 0.44f, w * 0.57f, w * 0.70f, stroke)
                 }
+                "ellipsis" -> {
+                    val dotR = (w * 0.105f).coerceAtLeast(1.4f)
+                    canvas.drawCircle(w * 0.20f, cy, dotR, fill)
+                    canvas.drawCircle(w * 0.50f, cy, dotR, fill)
+                    canvas.drawCircle(w * 0.80f, cy, dotR, fill)
+                }
+                "collapse_left" -> {
+                    canvas.drawLine(w * 0.80f, cy, w * 0.24f, cy, stroke)
+                    val arrowPath = Path().apply {
+                        moveTo(w * 0.48f, w * 0.25f)
+                        lineTo(w * 0.22f, cy)
+                        lineTo(w * 0.48f, w * 0.75f)
+                    }
+                    canvas.drawPath(arrowPath, stroke)
+                }
                 else -> {
                     canvas.drawCircle(cx, cy, r, stroke)
                     canvas.drawCircle(cx, cy, r * 0.38f, fill)
@@ -450,6 +465,18 @@ class BundledIconEngine(private val context: Context) {
                     0x3FFC, 0x1008, 0x1248, 0x1248,
                     0x1248, 0x1248, 0x1248, 0x1008,
                     0x1FF8, 0x1FF8, 0x0000, 0x0000
+                )
+                "ellipsis" -> intArrayOf(
+                    0x0000, 0x0000, 0x0000, 0x0000,
+                    0x0000, 0x0000, 0x0000, 0x318C,
+                    0x318C, 0x0000, 0x0000, 0x0000,
+                    0x0000, 0x0000, 0x0000, 0x0000
+                )
+                "collapse_left" -> intArrayOf(
+                    0x0000, 0x0000, 0x0000, 0x0000,
+                    0x0600, 0x0C00, 0x1800, 0x3FFC,
+                    0x3FFC, 0x1800, 0x0C00, 0x0600,
+                    0x0000, 0x0000, 0x0000, 0x0000
                 )
                 else -> intArrayOf(
                     0x0000, 0x1818, 0x1818, 0x7FFE,
@@ -506,6 +533,27 @@ class BundledIconEngine(private val context: Context) {
                     canvas.drawRoundRect(RectF(w * 0.24f, w * 0.28f, w * 0.76f, w * 0.86f), r, r, p)
                     canvas.drawLine(w * 0.42f, w * 0.44f, w * 0.42f, w * 0.70f, p)
                     canvas.drawLine(w * 0.58f, w * 0.44f, w * 0.58f, w * 0.70f, p)
+                }
+                "ellipsis" -> {
+                    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = tintColor
+                        style = Paint.Style.FILL
+                    }
+                    val dotR = (w * 0.105f).coerceAtLeast(1.5f)
+                    val cy = w * 0.50f
+                    canvas.drawCircle(w * 0.20f, cy, dotR, dotPaint)
+                    canvas.drawCircle(w * 0.50f, cy, dotR, dotPaint)
+                    canvas.drawCircle(w * 0.80f, cy, dotR, dotPaint)
+                }
+                "collapse_left" -> {
+                    val cy = w * 0.50f
+                    canvas.drawLine(w * 0.80f, cy, w * 0.24f, cy, p)
+                    val arrowPath = Path().apply {
+                        moveTo(w * 0.48f, w * 0.25f)
+                        lineTo(w * 0.22f, cy)
+                        lineTo(w * 0.48f, w * 0.75f)
+                    }
+                    canvas.drawPath(arrowPath, p)
                 }
                 else -> {
                     canvas.drawRoundRect(RectF(pad, w * 0.22f, w - pad, w - pad), r, r, p)

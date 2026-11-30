@@ -148,7 +148,7 @@ object CustomIconPack {
             has("vpn", "wireguard", "tailscale", "protonvpn", "mullvad", "orbot", "adguard", "blokada", "security", "antivirus", "shield") -> "shield"
             has("irctc", "redbus", "abhibus", "confirmtkt", "ixigo", "makemytrip", "rail", "train", "metro", "bus", "flight") -> "train"
             has("swiggy", "zomato", "ubereats", "blinkit", "zepto", "instamart", "dominos", "food", "recipe") -> "food"
-            has("reddit", "inshorts", "news", "rss", "feeder", "feedly", "medium", "substack", "hackernews") -> "news"
+            has("reddit", "inshorts", "news", "rss", "feed", "feeder", "feedly", "medium", "substack", "hackernews") -> "news"
             has("recorder", "voice", "podcast", "antennapod", "pocketcasts", "audible", "shazam", "mic") -> "mic"
             has("compass", "gps", "satellite", "altimeter") -> "compass"
             has("googlequicksearchbox", "search", "perplexity") -> "search"
@@ -177,7 +177,7 @@ object CustomIconPack {
         // Tile background + border respecting active Icon Shape
         val radiusFraction = IconShapes.radiusFraction(shapeId, theme)
         val radiusPx = w * radiusFraction
-        val strokeW = context.dp(if (theme.id == Themes.BAUHAUS_SWISS.id) 2 else 1).toFloat().coerceAtLeast(1f)
+        val strokeW = context.dp(1).toFloat().coerceAtLeast(1f)
         val half = strokeW / 2f
         val tileRect = RectF(half, half, w - half, w - half)
 
@@ -193,16 +193,13 @@ object CustomIconPack {
         canvas.drawRoundRect(tileRect, radiusPx, radiusPx, bgPaint)
         canvas.drawRoundRect(tileRect, radiusPx, radiusPx, borderPaint)
 
-        val sprite = iconId?.let { pixelSprites[it] }
-        if (iconId == null || sprite == null) {
-            drawMonogram(context, canvas, fallbackLabel, w, theme, mode, radiusFraction)
-            return bmp
-        }
+        val resolvedId = if (iconId != null && pixelSprites.containsKey(iconId)) iconId else "grid"
+        val sprite = pixelSprites[resolvedId] ?: return bmp
 
         when (mode) {
             IconRenderMode.PIXEL -> drawPixelSprite(canvas, sprite, w, theme.iconFg)
             IconRenderMode.DOT_MATRIX -> drawDotMatrixSprite(canvas, sprite, w, theme.iconFg)
-            IconRenderMode.LINE -> drawLineGlyph(canvas, iconId, w, theme)
+            IconRenderMode.LINE -> drawLineGlyph(canvas, resolvedId, w, theme)
         }
 
         return bmp
@@ -315,7 +312,7 @@ object CustomIconPack {
     private fun drawLineGlyph(canvas: Canvas, id: String, sizePx: Float, theme: LauncherTheme) {
         val pad = sizePx * 0.21f
         val s = (sizePx - pad * 2f) / 24f // 24x24 design coordinate space
-        val stroke = (sizePx * (if (theme.id == Themes.BAUHAUS_SWISS.id) 0.058f else 0.046f)).coerceAtLeast(1.8f)
+        val stroke = (sizePx * 0.046f).coerceAtLeast(1.8f)
 
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = theme.iconFg

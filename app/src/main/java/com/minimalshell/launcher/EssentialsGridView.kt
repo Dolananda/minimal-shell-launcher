@@ -57,6 +57,7 @@ class EssentialsGridView(context: Context) : FrameLayout(context) {
         cols: Int,
         theme: LauncherTheme,
         uiFont: Typeface,
+        labelTextSizeSp: Float = 11.5f,
         iconCache: AppIconCache,
         extPack: String?,
         tintExt: Boolean,
@@ -83,6 +84,7 @@ class EssentialsGridView(context: Context) : FrameLayout(context) {
             append(extPack.orEmpty()).append('|')
             append(tintExt).append('|').append(framedExt).append('|')
             append(uiFont.hashCode()).append('|')
+            append(labelTextSizeSp).append('|')
             apps.forEach { app ->
                 append(app.packageName).append(':')
                 append(app.label).append(':')
@@ -190,7 +192,7 @@ class EssentialsGridView(context: Context) : FrameLayout(context) {
 
             val labelView = TextView(context).apply {
                 text = app.label
-                textSize = 11.5f
+                textSize = labelTextSizeSp
                 typeface = uiFont
                 setTextColor(theme.textPrimary)
                 gravity = Gravity.CENTER

@@ -137,7 +137,7 @@ class BundledIconEngine(private val context: Context) {
             }
         }
 
-        // 2. Pixel 24x24 style prefers real Pixelarticons category vectors, then bundled Arcticons
+        // 2. Pixel 24x24 style prefers real Pixelarticons category vectors, then bundled Arcticons, then generalized app icon
         if (style == BuiltInIconStyle.PIXEL_24) {
             if (catId != null) {
                 loadResDrawable("ic_px_$catId")?.let { return it }
@@ -145,11 +145,11 @@ class BundledIconEngine(private val context: Context) {
             packageToArcRes[packageName]?.let { resName ->
                 loadResDrawable(resName)?.let { return it }
             }
-            return null
+            return loadResDrawable("ic_px_grid") ?: loadResDrawable("ic_lu_grid")
         }
 
         // 3. Arcticons Line / Outline Tile / Soft Fill / Sticker:
-        //    Exact Arcticons brand icon first, then studio Lucide category icon!
+        //    Exact Arcticons brand icon first, then studio Lucide category icon, then generalized app icon!
         packageToArcRes[packageName]?.let { resName ->
             loadResDrawable(resName)?.let { return it }
         }
@@ -157,7 +157,7 @@ class BundledIconEngine(private val context: Context) {
             loadResDrawable("ic_lu_$catId")?.let { return it }
             loadResDrawable("ic_arc_$catId")?.let { return it }
         }
-        return null
+        return loadResDrawable("ic_lu_grid") ?: loadResDrawable("ic_px_grid")
     }
 
     private fun loadResDrawable(resName: String): Drawable? {
@@ -188,7 +188,7 @@ class BundledIconEngine(private val context: Context) {
                 innerPad = (sizePx * 0.07f).toInt()
             }
             BuiltInIconStyle.OUTLINE_TILE -> {
-                val strokeW = context.dp(if (theme.id == Themes.BAUHAUS_SWISS.id) 2 else 1).toFloat().coerceAtLeast(1f)
+                val strokeW = context.dp(1).toFloat().coerceAtLeast(1f)
                 val half = strokeW / 2f
                 val tileRect = RectF(half, half, w - half, w - half)
                 val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

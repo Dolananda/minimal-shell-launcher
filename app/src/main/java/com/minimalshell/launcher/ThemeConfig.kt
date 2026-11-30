@@ -18,8 +18,7 @@ enum class BackdropStyle {
     NONE,
     DOT_MATRIX,
     SCANLINES,
-    SOFT_GRADIENT,
-    SWISS_BORDER
+    SOFT_GRADIENT
 }
 
 enum class BuiltInIconStyle(val id: String, val label: String) {
@@ -185,31 +184,6 @@ object Themes {
         backdropStyle = BackdropStyle.SOFT_GRADIENT
     )
 
-    val NORDIC_FROST = LauncherTheme(
-        id = "nordic_frost",
-        label = "Nordic Frost",
-        subtitle = "Outfit · Soft Fill Badges",
-        bg = Color.parseColor("#101720"),
-        bgSecondary = Color.parseColor("#182433"),
-        surface = Color.parseColor("#192330"),
-        border = Color.parseColor("#2C3E54"),
-        textPrimary = Color.parseColor("#E6F0FA"),
-        textSecondary = Color.parseColor("#839AB5"),
-        accent = Color.parseColor("#7DD3FC"),
-        accentText = Color.parseColor("#0B1622"),
-        iconFg = Color.parseColor("#D8EEFF"),
-        iconTile = Color.parseColor("#1B2B3C"),
-        iconBorder = Color.parseColor("#324B66"),
-        defaultIconStyle = BuiltInIconStyle.SOFT_FILL,
-        isLight = false,
-        cornerRadiusDp = 18,
-        tileRadiusDp = 16,
-        clockFontKey = FontOverrides.OUTFIT,
-        uiFontKey = FontOverrides.OUTFIT,
-        clockLetterSpacing = 0.01f,
-        backdropStyle = BackdropStyle.SOFT_GRADIENT
-    )
-
     val KYOTO_MATCHA = LauncherTheme(
         id = "kyoto_matcha",
         label = "Kyoto Matcha",
@@ -260,31 +234,6 @@ object Themes {
         backdropStyle = BackdropStyle.SCANLINES
     )
 
-    val BAUHAUS_SWISS = LauncherTheme(
-        id = "bauhaus_swiss",
-        label = "Bauhaus Swiss",
-        subtitle = "Barlow Condensed · Sharp Tile",
-        bg = Color.parseColor("#F8F8F6"),
-        bgSecondary = Color.parseColor("#EFEFEB"),
-        surface = Color.parseColor("#FFFFFF"),
-        border = Color.parseColor("#181818"),
-        textPrimary = Color.parseColor("#111111"),
-        textSecondary = Color.parseColor("#575757"),
-        accent = Color.parseColor("#1D4ED8"),
-        accentText = Color.parseColor("#FFFFFF"),
-        iconFg = Color.parseColor("#111111"),
-        iconTile = Color.parseColor("#FFFFFF"),
-        iconBorder = Color.parseColor("#181818"),
-        defaultIconStyle = BuiltInIconStyle.OUTLINE_TILE,
-        isLight = true,
-        cornerRadiusDp = 0,
-        tileRadiusDp = 0,
-        clockFontKey = FontOverrides.CONDENSED,
-        uiFontKey = FontOverrides.CONDENSED,
-        clockLetterSpacing = 0.01f,
-        backdropStyle = BackdropStyle.SWISS_BORDER
-    )
-
     val MIDNIGHT_ROSE = LauncherTheme(
         id = "midnight_rose",
         label = "Midnight Rose",
@@ -314,16 +263,14 @@ object Themes {
         PHOSPHOR_CRT,
         NOTHING_DOT,
         EDITORIAL_INK,
-        NORDIC_FROST,
         KYOTO_MATCHA,
         CYBER_AMBER,
-        BAUHAUS_SWISS,
         MIDNIGHT_ROSE
     )
 
     fun byId(id: String?): LauncherTheme = when (id) {
-        "minimal_dark" -> NOTHING_DOT
-        "paper_light" -> EDITORIAL_INK
+        "minimal_dark", "nordic_frost" -> NOTHING_DOT
+        "paper_light", "bauhaus_swiss" -> EDITORIAL_INK
         "retro_lcd" -> KYOTO_MATCHA
         "amber_term" -> CYBER_AMBER
         else -> ALL.firstOrNull { it.id == id } ?: NOTHING_DOT
@@ -344,6 +291,24 @@ fun LauncherTheme.monoTypeface(context: Context): Typeface =
 
 fun LauncherTheme.monoBoldTypeface(context: Context): Typeface =
     FontManager.monoTypeface(context, bold = true)
+
+fun LauncherTheme.effectiveUiTextScale(fontOverride: String = FontOverrides.THEME): Float {
+    val key = if (fontOverride == FontOverrides.THEME) uiFontKey else fontOverride
+    return when (key) {
+        FontOverrides.MONO -> 0.86f
+        FontOverrides.PIXEL -> 0.80f
+        else -> 1.0f
+    }
+}
+
+fun LauncherTheme.effectiveClockTextScale(fontOverride: String = FontOverrides.THEME): Float {
+    val key = if (fontOverride == FontOverrides.THEME) clockFontKey else fontOverride
+    return when (key) {
+        FontOverrides.MONO -> 0.88f
+        FontOverrides.PIXEL -> 0.78f
+        else -> 1.0f
+    }
+}
 
 fun blendColors(base: Int, mix: Int, ratio: Float): Int {
     val t = ratio.coerceIn(0f, 1f)
@@ -513,13 +478,6 @@ fun Context.themeBackdropDrawable(theme: LauncherTheme): Drawable = object : Dra
                     canvas.drawLine(0f, y, w, y, patternPaint)
                     y += step
                 }
-            }
-            BackdropStyle.SWISS_BORDER -> {
-                patternPaint.color = theme.border
-                patternPaint.style = Paint.Style.STROKE
-                patternPaint.strokeWidth = dp(2).toFloat()
-                val inset = dp(8).toFloat()
-                canvas.drawRect(inset, inset, w - inset, h - inset, patternPaint)
             }
             else -> {}
         }

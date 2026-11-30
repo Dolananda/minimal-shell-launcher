@@ -80,7 +80,7 @@ class ThemedSheetOverlay(context: Context) : FrameLayout(context) {
         actions.forEachIndexed { idx, action ->
             val tv = TextView(context).apply {
                 text = action.label
-                textSize = 15f
+                textSize = 15f * theme.effectiveUiTextScale(fontOverride)
                 typeface = if (action.accent) {
                     theme.boldTypeface(context, fontOverride)
                 } else {
@@ -123,7 +123,7 @@ class ThemedSheetOverlay(context: Context) : FrameLayout(context) {
         val input = EditText(context).apply {
             setText(initialText)
             this.hint = hint
-            textSize = 15.5f
+            textSize = 15.5f * theme.effectiveUiTextScale(fontOverride)
             if (multiLine) {
                 isSingleLine = false
                 minLines = 2
@@ -307,7 +307,7 @@ class ThemedSheetOverlay(context: Context) : FrameLayout(context) {
         }
         titleCol.addView(TextView(context).apply {
             text = title
-            textSize = 17f
+            textSize = 17f * theme.effectiveUiTextScale(fontOverride)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             typeface = theme.boldTypeface(context, fontOverride)

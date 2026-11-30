@@ -134,6 +134,7 @@ class ThemedToastOverlay(context: Context) : FrameLayout(context) {
         }
 
         msgText.text = message
+        msgText.textSize = 13.5f * theme.effectiveUiTextScale(fontOverride)
         msgText.setTextColor(theme.textPrimary)
         msgText.typeface = theme.uiTypeface(context, fontOverride)
 

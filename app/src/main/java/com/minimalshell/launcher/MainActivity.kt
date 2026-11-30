@@ -33,7 +33,6 @@ import android.telephony.TelephonyManager
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.format.DateUtils
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -99,16 +98,22 @@ class MainActivity : Activity() {
     // Home rearrange & scroll-safe full-screen swipe state
     private var isRearrangingHome = false
     private var homeTouchBlockedByStrip = false
+    private var homeTouchInGlanceScroll = false
     private var homeDownScrollY = 0
     private var homeCanScrollUpAtDown = false
     private var homeCanScrollDownAtDown = false
     private var homeTouchOnHeader = false
     private val expandedNoteIds = mutableSetOf<Long>()
 
-    // Timeline event reminder, calendar swipe guard & Hub card swipe state
+    // Pending direct-uninstall tracking for post-uninstall themed trash toast
+    private var pendingUninstallPkg: String? = null
+    private var pendingUninstallLabel: String? = null
+
+    // Timeline event reminder, calendar swipe guard & Hub card swipe / live timestamp state
     private val notifiedEventIds = mutableSetOf<Long>()
     private var isSwipingHubCard = false
     private var timelineSwipeBlockedByCalendar = false
+    private val hubMetaViews = mutableListOf<Pair<TextView, NotificationEntry>>()
 
     // Drawer pull-down-at-top & A-Z scrubber state
     private var drawerDownX = 0f
@@ -146,6 +151,16 @@ class MainActivity : Activity() {
         }
     }
 
+    // Live Notification Hub timestamp ticker (updates every 15s only while Hub is open)
+    private val hubTimeTickRunnable = object : Runnable {
+        override fun run() {
+            if (hubLayer.visibility == View.VISIBLE) {
+                updateHubTimestampsLive()
+                mainHandler.postDelayed(this, 15_000L)
+            }
+        }
+    }
+
     // Root layers
     private lateinit var rootFrame: FrameLayout
     private lateinit var homeLayer: LinearLayout
@@ -172,7 +187,7 @@ class MainActivity : Activity() {
     private lateinit var focusPill: TextView
     private lateinit var hubBadgeBtn: TextView
     private lateinit var settingsIconBtn: TextView
-    private lateinit var glanceContainer: LinearLayout
+    private lateinit var glanceContainer: AdaptiveGlanceLayout
     private lateinit var rearrangeBanner: LinearLayout
     private lateinit var rearrangeLabel: TextView
     private lateinit var rearrangeDoneBtn: TextView
@@ -215,6 +230,7 @@ class MainActivity : Activity() {
                     updateClockAndMeta()
                     renderGlance()
                     if (timelineView.visibility == View.VISIBLE) renderTimeline()
+                    if (hubLayer.visibility == View.VISIBLE) updateHubTimestampsLive()
                 }
                 Intent.ACTION_BATTERY_CHANGED -> updateClockAndMeta()
                 Intent.ACTION_USER_PRESENT -> {
@@ -228,10 +244,22 @@ class MainActivity : Activity() {
                         if (intent.action == Intent.ACTION_PACKAGE_REMOVED &&
                             !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
                         ) {
+                            val removedLabel = if (pkg == pendingUninstallPkg && !pendingUninstallLabel.isNullOrBlank()) {
+                                pendingUninstallLabel!!
+                            } else {
+                                allApps.firstOrNull { it.packageName == pkg }?.label
+                            }
+                            if (pkg == pendingUninstallPkg) {
+                                pendingUninstallPkg = null
+                                pendingUninstallLabel = null
+                            }
                             val pinned = storage.getPinnedPackages()
                             if (pinned.remove(pkg)) storage.savePinnedPackages(pinned)
                             val hidden = storage.getHiddenPackages()
                             if (hidden.remove(pkg)) storage.saveHiddenPackages(hidden)
+                            if (!removedLabel.isNullOrBlank()) {
+                                showToast("Uninstalled $removedLabel", iconKind = "trash")
+                            }
                         }
                     }
                     loadInstalledApps()
@@ -265,17 +293,17 @@ class MainActivity : Activity() {
                 val dx = e2.x - e1.x
                 val scrollMoved = abs(homeScroll.scrollY - homeDownScrollY) > dp(4)
 
-                // Swipe UP -> All Apps only if Home did not scroll and was already at the bottom edge
+                // Swipe UP -> All Apps only if Home did not scroll, not inside scrollable To-Do/Notes card, and at bottom edge
                 if (dy > dp(75) && dy > abs(dx) * 1.25f && velocityY < -650) {
-                    if (!scrollMoved && !homeCanScrollDownAtDown && !homeScroll.canScrollVertically(1)) {
+                    if (!homeTouchInGlanceScroll && !scrollMoved && !homeCanScrollDownAtDown && !homeScroll.canScrollVertically(1)) {
                         openDrawer()
                         return true
                     }
                     return false
                 }
-                // Swipe DOWN -> Notification Shade only from top header or when Home was already at top edge
+                // Swipe DOWN -> Notification Shade only from top header or when Home was at top edge outside scrollable card
                 if (dy < -dp(75) && abs(dy) > abs(dx) * 1.25f && velocityY > 650) {
-                    val atTopEdge = !scrollMoved && !homeCanScrollUpAtDown &&
+                    val atTopEdge = !homeTouchInGlanceScroll && !scrollMoved && !homeCanScrollUpAtDown &&
                         !homeScroll.canScrollVertically(-1) && homeScroll.scrollY == 0
                     if (homeTouchOnHeader || atTopEdge) {
                         expandNotificationShade()
@@ -335,6 +363,7 @@ class MainActivity : Activity() {
                 if (hubLayer.visibility == View.VISIBLE) renderHubContent()
             }
         }
+        NotificationHubService.ensureBound(this, allowComponentBounce = false)
     }
 
     private fun isTouchInsideView(view: View, ev: MotionEvent): Boolean {
@@ -413,6 +442,7 @@ class MainActivity : Activity() {
                 homeCanScrollUpAtDown = homeScroll.canScrollVertically(-1)
                 homeCanScrollDownAtDown = homeScroll.canScrollVertically(1)
                 homeTouchOnHeader = isTouchInsideView(homeHeaderRow, ev)
+                homeTouchInGlanceScroll = glanceContainer.isTouchInsideScrollableCard(ev)
             }
             if (!homeTouchBlockedByStrip) {
                 if (homeGestureDetector.onTouchEvent(ev)) {
@@ -425,6 +455,7 @@ class MainActivity : Activity() {
             if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
                 homeTouchBlockedByStrip = false
                 homeTouchOnHeader = false
+                homeTouchInGlanceScroll = false
             }
         }
         return super.dispatchTouchEvent(ev)
@@ -438,7 +469,11 @@ class MainActivity : Activity() {
         renderGlance()
         renderEssentials()
         startFocusTickerIfNeeded()
-        if (hubLayer.visibility == View.VISIBLE) renderHubContent()
+        NotificationHubService.ensureBound(this, allowComponentBounce = false)
+        if (hubLayer.visibility == View.VISIBLE) {
+            renderHubContent()
+            startHubTimeTicker()
+        }
         if (timelineView.visibility == View.VISIBLE) renderTimeline()
         if (insightsView.visibility == View.VISIBLE) loadInsights(activeInsightsRange)
         if (settingsLayer.visibility == View.VISIBLE) refreshInstalledIconPacks()
@@ -452,6 +487,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         mainHandler.removeCallbacks(focusTickRunnable)
+        stopHubTimeTicker()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -915,6 +951,11 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
+            addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if ((bottom - top) != (oldBottom - oldTop)) {
+                    updateGlanceBudget()
+                }
+            }
         }
 
         val scrollInner = LinearLayout(this).apply {
@@ -924,9 +965,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, dp(16))
         }
 
-        glanceContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        glanceContainer = AdaptiveGlanceLayout(this)
 
         rearrangeBanner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1091,7 +1130,7 @@ class MainActivity : Activity() {
                     val text = s?.toString().orEmpty()
                     val isTypingForward = text.length > lastDrawerQueryLength
                     lastDrawerQueryLength = text.length
-                    refreshDrawerList(text, allowAutoLaunch = isTypingForward)
+                    refreshDrawerList(text, allowAutoLaunch = isTypingForward, preserveScroll = false)
                 }
             })
         }
@@ -1271,6 +1310,8 @@ class MainActivity : Activity() {
     private fun currentClockFont(): Typeface = activeTheme.clockTypeface(this, storage.fontOverride)
     private fun currentMonoFont(): Typeface = activeTheme.monoTypeface(this)
     private fun currentMonoBoldFont(): Typeface = activeTheme.monoBoldTypeface(this)
+    private fun scaledSp(baseSp: Float): Float = baseSp * activeTheme.effectiveUiTextScale(storage.fontOverride)
+    private fun scaledClockSp(baseSp: Float): Float = baseSp * activeTheme.effectiveClockTextScale(storage.fontOverride)
 
     private fun applyThemeToUI() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1311,10 +1352,12 @@ class MainActivity : Activity() {
 
         clockText.setTextColor(activeTheme.textPrimary)
         clockText.typeface = currentClockFont()
+        clockText.textSize = scaledClockSp(48f)
         clockText.letterSpacing = activeTheme.clockLetterSpacing
 
         metaText.setTextColor(activeTheme.textSecondary)
         metaText.typeface = currentUiFont()
+        metaText.textSize = scaledSp(13f)
 
         focusPill.typeface = currentMonoFont()
         focusPill.setTextColor(activeTheme.accentText)
@@ -1334,6 +1377,7 @@ class MainActivity : Activity() {
         commandInput.setTextColor(activeTheme.textPrimary)
         commandInput.setHintTextColor(activeTheme.textSecondary)
         commandInput.typeface = currentUiFont()
+        commandInput.textSize = scaledSp(15f)
 
         updateSendButtonState(commandInput.text.isNotEmpty())
 
@@ -1344,6 +1388,7 @@ class MainActivity : Activity() {
         drawerSearchInput.setTextColor(activeTheme.textPrimary)
         drawerSearchInput.setHintTextColor(activeTheme.textSecondary)
         drawerSearchInput.typeface = currentUiFont()
+        drawerSearchInput.textSize = scaledSp(15f)
         drawerSearchInput.background = roundedDrawable(
             activeTheme.surface, activeTheme.border, minOf(radius, 14), 1
         )
@@ -1364,6 +1409,7 @@ class MainActivity : Activity() {
 
         essentialsEmptyText.setTextColor(activeTheme.textSecondary)
         essentialsEmptyText.typeface = currentUiFont()
+        essentialsEmptyText.textSize = scaledSp(14f)
 
         azBubble.setTextColor(activeTheme.accentText)
         azBubble.typeface = currentMonoBoldFont()
@@ -1416,7 +1462,7 @@ class MainActivity : Activity() {
             val isTorchActive = label.startsWith("●")
             val tv = TextView(this).apply {
                 text = label
-                textSize = 12f
+                textSize = scaledSp(12f)
                 typeface = currentUiFont()
                 setTextColor(if (isTorchActive) activeTheme.accentText else activeTheme.textSecondary)
                 background = if (isTorchActive) {
@@ -1556,8 +1602,31 @@ class MainActivity : Activity() {
         return header
     }
 
+    private fun updateGlanceBudget() {
+        val availH = homeScroll.height - dp(26)
+        val cols = storage.homeGridColumns
+        val pinnedCount = storage.getPinnedPackages().size
+        val pinnedRows = if (pinnedCount == 0) 0 else (pinnedCount + cols - 1) / cols
+        val rowH = dp(if (cols == 3) 102 else 92)
+        val reservedForApps = if (pinnedRows == 0) {
+            dp(48)
+        } else {
+            minOf(pinnedRows, 2) * rowH + dp(20)
+        }
+
+        val budget = if (availH > dp(220)) {
+            val maxAllowed = (availH * 0.64f).toInt().coerceAtLeast(dp(160))
+            (availH - reservedForApps).coerceIn(dp(156), maxAllowed)
+        } else {
+            (resources.displayMetrics.heightPixels * 0.34f).toInt().coerceAtLeast(dp(180))
+        }
+        glanceContainer.setBudgetPx(budget)
+    }
+
     private fun renderGlance() {
-        glanceContainer.removeAllViews()
+        val prevTodoScrollY = glanceContainer.getTodoScrollY()
+        val prevNotesScrollY = glanceContainer.getNotesScrollY()
+
         val now = System.currentTimeMillis()
         val use24h = storage.clock24h
         val allTasks = storage.getTasks()
@@ -1565,11 +1634,11 @@ class MainActivity : Activity() {
         val radius = minOf(activeTheme.cornerRadiusDp, 14)
 
         // 1. Home Upcoming / Due Timeline Event Reminder Card
+        var upcomingCardView: View? = null
         val upcomingEvent = allTasks
             .filter { !it.done && !it.allDay && it.scheduledAt != null }
             .filter {
                 val diff = it.scheduledAt!! - now
-                // Show if due within last 20 min, or coming up today / within next 12 hours
                 diff >= -20 * 60_000L && (ScheduleParser.isSameDay(it.scheduledAt, now) || diff <= 12 * 3_600_000L)
             }
             .minByOrNull { it.scheduledAt!! }
@@ -1604,7 +1673,7 @@ class MainActivity : Activity() {
             }
             bodyRow.addView(TextView(this).apply {
                 text = upcomingEvent.text
-                textSize = 14.5f
+                textSize = scaledSp(14.5f)
                 typeface = currentBoldFont()
                 setTextColor(activeTheme.textPrimary)
                 setLineSpacing(dp(2).toFloat(), 1f)
@@ -1632,24 +1701,17 @@ class MainActivity : Activity() {
             })
 
             eventCard.addView(bodyRow)
-            glanceContainer.addView(eventCard, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) })
+            upcomingCardView = eventCard
         }
 
-        // 2. Dedicated TO-DO Card (all items visible & scrollable, zero truncation)
+        // 2. Dedicated TO-DO Card (sticky header + independent internal scroll + shrink-until-equal)
+        var todoCardView: GlanceCardView? = null
         if (allTasks.isNotEmpty()) {
             val sortedTasks = allTasks.sortedWith(
                 compareBy<TaskItem> { it.done }
                     .thenBy { it.scheduledAt ?: Long.MAX_VALUE }
             )
             val doneCount = allTasks.count { it.done }
-
-            val todoCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = roundedDrawable(activeTheme.surface, activeTheme.border, radius, 1)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-            }
 
             val trailing = if (doneCount > 0) {
                 "Clear done ($doneCount)" to {
@@ -1670,7 +1732,11 @@ class MainActivity : Activity() {
             } else null
 
             val todoTitle = if (allTasks.size > 4) "TO-DO · ${allTasks.size}" else "TO-DO"
-            todoCard.addView(makeCardHeader("todo", todoTitle, trailing))
+            val todoHeader = makeCardHeader("todo", todoTitle, trailing)
+
+            val todoListCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
 
             sortedTasks.forEachIndexed { idx, task ->
                 val row = LinearLayout(this).apply {
@@ -1691,7 +1757,7 @@ class MainActivity : Activity() {
 
                 row.addView(TextView(this).apply {
                     text = (if (task.done) "☑  " else "☐  ") + task.text
-                    textSize = 14f
+                    textSize = scaledSp(14f)
                     typeface = currentUiFont()
                     setTextColor(if (task.done) activeTheme.textSecondary else activeTheme.textPrimary)
                     if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
@@ -1710,30 +1776,36 @@ class MainActivity : Activity() {
                         setOnClickListener { openTimeline() }
                     })
                 }
-                todoCard.addView(row)
+                todoListCol.addView(row)
 
                 if (idx < sortedTasks.lastIndex) {
-                    todoCard.addView(View(this).apply {
+                    todoListCol.addView(View(this).apply {
                         setBackgroundColor(Color.argb(45, Color.red(activeTheme.border), Color.green(activeTheme.border), Color.blue(activeTheme.border)))
                     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
                 }
             }
 
-            glanceContainer.addView(todoCard, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) })
-        }
-
-        // 3. Dedicated NOTES Card (all notes visible, editable on long-press, zero forced truncation)
-        if (notes.isNotEmpty()) {
-            val notesCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = roundedDrawable(activeTheme.surface, activeTheme.border, radius, 1)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+            val todoScroll = CardItemsScrollView(this).apply {
+                addView(todoListCol, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
             }
 
+            todoCardView = GlanceCardView(this, todoHeader, todoScroll).apply {
+                background = roundedDrawable(activeTheme.surface, activeTheme.border, radius, 1)
+                setPadding(dp(14), dp(10), dp(14), dp(8))
+            }
+        }
+
+        // 3. Dedicated NOTES Card (sticky header + independent internal scroll + shrink-until-equal)
+        var notesCardView: GlanceCardView? = null
+        if (notes.isNotEmpty()) {
             val notesTitle = if (notes.size > 3) "NOTES · ${notes.size}" else "NOTES"
-            notesCard.addView(makeCardHeader("notes", notesTitle))
+            val notesHeader = makeCardHeader("notes", notesTitle)
+
+            val notesListCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
 
             notes.forEachIndexed { idx, note ->
                 val isLongNote = note.text.length > 220 || note.text.count { it == '\n' } >= 4
@@ -1758,7 +1830,7 @@ class MainActivity : Activity() {
 
                 noteBox.addView(TextView(this).apply {
                     text = note.text
-                    textSize = 13.5f
+                    textSize = scaledSp(13.5f)
                     typeface = currentUiFont()
                     setTextColor(activeTheme.textPrimary)
                     setLineSpacing(dp(2).toFloat(), 1f)
@@ -1778,19 +1850,35 @@ class MainActivity : Activity() {
                     })
                 }
 
-                notesCard.addView(noteBox)
+                notesListCol.addView(noteBox)
 
                 if (idx < notes.lastIndex) {
-                    notesCard.addView(View(this).apply {
+                    notesListCol.addView(View(this).apply {
                         setBackgroundColor(Color.argb(45, Color.red(activeTheme.border), Color.green(activeTheme.border), Color.blue(activeTheme.border)))
                     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
                 }
             }
 
-            glanceContainer.addView(notesCard, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) })
+            val notesScroll = CardItemsScrollView(this).apply {
+                addView(notesListCol, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+            }
+
+            notesCardView = GlanceCardView(this, notesHeader, notesScroll).apply {
+                background = roundedDrawable(activeTheme.surface, activeTheme.border, radius, 1)
+                setPadding(dp(14), dp(10), dp(14), dp(8))
+            }
         }
+
+        updateGlanceBudget()
+        glanceContainer.setCards(
+            upcoming = upcomingCardView,
+            todo = todoCardView,
+            notes = notesCardView,
+            restoreTodoScrollY = prevTodoScrollY,
+            restoreNotesScrollY = prevNotesScrollY
+        )
     }
 
     private fun setRearrangeMode(enabled: Boolean) {
@@ -1817,11 +1905,13 @@ class MainActivity : Activity() {
         essentialsGridView.visibility = View.VISIBLE
         rearrangeBanner.visibility = if (isRearrangingHome) View.VISIBLE else View.GONE
 
+        updateGlanceBudget()
         essentialsGridView.bind(
             apps = pinnedApps,
             cols = storage.homeGridColumns,
             theme = activeTheme,
             uiFont = currentUiFont(),
+            labelTextSizeSp = scaledSp(11.5f),
             iconCache = iconCache,
             extPack = activeExternalPack(),
             tintExt = activeTintExternal(),
@@ -2340,7 +2430,13 @@ class MainActivity : Activity() {
 
     private class DrawerHolder(val icon: ImageView, val label: TextView, val pinDot: TextView)
 
-    private fun refreshDrawerList(filter: String, allowAutoLaunch: Boolean = false) {
+    private fun refreshDrawerList(
+        filter: String,
+        allowAutoLaunch: Boolean = false,
+        preserveScroll: Boolean = true
+    ) {
+        val savedPos = if (preserveScroll) drawerListView.firstVisiblePosition else 0
+        val savedTop = if (preserveScroll) (drawerListView.getChildAt(0)?.top ?: 0) else 0
         val q = filter.trim().lowercase(Locale.US)
         val hidden = storage.getHiddenPackages()
         drawerFilteredApps = allApps.filter {
@@ -2388,7 +2484,7 @@ class MainActivity : Activity() {
                         scaleType = ImageView.ScaleType.FIT_CENTER
                     }
                     val tv = TextView(this@MainActivity).apply {
-                        textSize = 16.5f
+                        textSize = scaledSp(16.5f)
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -2407,6 +2503,7 @@ class MainActivity : Activity() {
 
                 val item = drawerFilteredApps[position]
                 holder.label.typeface = uiFont
+                holder.label.textSize = scaledSp(16.5f)
                 holder.label.setTextColor(activeTheme.textPrimary)
                 holder.label.text = item.label
                 holder.pinDot.setTextColor(activeTheme.accent)
@@ -2431,6 +2528,10 @@ class MainActivity : Activity() {
             }
         }
         drawerListView.adapter = drawerAdapter
+        if (preserveScroll && drawerFilteredApps.isNotEmpty() && (savedPos > 0 || savedTop != 0)) {
+            val clampedPos = savedPos.coerceIn(0, drawerFilteredApps.lastIndex)
+            drawerListView.setSelectionFromTop(clampedPos, if (clampedPos == savedPos) savedTop else 0)
+        }
     }
 
     private fun renderAzStrip() {
@@ -2540,8 +2641,39 @@ class MainActivity : Activity() {
         if (pos >= 0) drawerListView.setSelection(pos)
     }
 
+    private fun formatNotificationTime(postTime: Long, nowTs: Long = System.currentTimeMillis()): String {
+        val diffMs = (nowTs - minOf(postTime, nowTs)).coerceAtLeast(0L)
+        return when {
+            diffMs < 60_000L -> "now"
+            diffMs < 3_600_000L -> "${diffMs / 60_000L}m ago"
+            diffMs < 86_400_000L -> "${diffMs / 3_600_000L}h ago"
+            else -> "${diffMs / 86_400_000L}d ago"
+        }
+    }
+
+    private fun updateHubTimestampsLive() {
+        if (hubMetaViews.isEmpty()) return
+        val nowTs = System.currentTimeMillis()
+        hubMetaViews.forEach { (tv, entry) ->
+            val relTime = formatNotificationTime(entry.postTime, nowTs)
+            tv.text = "${entry.appLabel.uppercase(Locale.US)}  ·  $relTime"
+        }
+    }
+
+    private fun startHubTimeTicker() {
+        mainHandler.removeCallbacks(hubTimeTickRunnable)
+        if (hubLayer.visibility == View.VISIBLE) {
+            mainHandler.postDelayed(hubTimeTickRunnable, 15_000L)
+        }
+    }
+
+    private fun stopHubTimeTicker() {
+        mainHandler.removeCallbacks(hubTimeTickRunnable)
+    }
+
     private fun renderHubContent() {
         hubListContainer.removeAllViews()
+        hubMetaViews.clear()
 
         if (!NotificationHubService.isPermissionGranted(this)) {
             val card = LinearLayout(this).apply {
@@ -2601,7 +2733,7 @@ class MainActivity : Activity() {
             }
             emptyBox.addView(TextView(this).apply {
                 text = "All clear"
-                textSize = 16f
+                textSize = scaledSp(16f)
                 typeface = currentUiFont()
                 gravity = Gravity.CENTER
                 setTextColor(activeTheme.textSecondary)
@@ -2635,30 +2767,21 @@ class MainActivity : Activity() {
             attachSwipeRightToDismiss(card, entry)
 
             val nowTs = System.currentTimeMillis()
-            val safePostTs = minOf(entry.postTime, nowTs)
-            val relTime = if (nowTs - safePostTs < DateUtils.MINUTE_IN_MILLIS) {
-                "Just now"
-            } else {
-                DateUtils.getRelativeTimeSpanString(
-                    safePostTs,
-                    nowTs,
-                    DateUtils.MINUTE_IN_MILLIS,
-                    DateUtils.FORMAT_ABBREV_RELATIVE
-                ).toString()
-            }
-
-            card.addView(TextView(this).apply {
+            val relTime = formatNotificationTime(entry.postTime, nowTs)
+            val metaTv = TextView(this).apply {
                 text = "${entry.appLabel.uppercase(Locale.US)}  ·  $relTime"
                 textSize = 11f
                 letterSpacing = 0.08f
                 typeface = currentMonoFont()
                 setTextColor(activeTheme.accent)
-            })
+            }
+            hubMetaViews.add(metaTv to entry)
+            card.addView(metaTv)
 
             if (entry.title.isNotEmpty()) {
                 card.addView(TextView(this).apply {
                     text = entry.title
-                    textSize = 15f
+                    textSize = scaledSp(15f)
                     typeface = currentUiFont()
                     setTextColor(activeTheme.textPrimary)
                     setPadding(0, dp(4), 0, 0)
@@ -2668,7 +2791,7 @@ class MainActivity : Activity() {
             if (entry.text.isNotEmpty()) {
                 card.addView(TextView(this).apply {
                     text = entry.text
-                    textSize = 13f
+                    textSize = scaledSp(13f)
                     maxLines = 3
                     ellipsize = TextUtils.TruncateAt.END
                     typeface = currentUiFont()
@@ -2762,6 +2885,7 @@ class MainActivity : Activity() {
 
     private fun openTimeline() {
         hideKeyboard()
+        stopHubTimeTicker()
         if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
         timelineView.resetToToday()
@@ -2965,6 +3089,7 @@ class MainActivity : Activity() {
 
     private fun openInsights() {
         hideKeyboard()
+        stopHubTimeTicker()
         if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
         loadInsights(activeInsightsRange)
@@ -3108,6 +3233,8 @@ class MainActivity : Activity() {
         })
         if (canUninstallPackage(app.packageName)) {
             actions.add(SheetAction("Uninstall App") {
+                pendingUninstallPkg = app.packageName
+                pendingUninstallLabel = app.label
                 val uninstallIntent = Intent(Intent.ACTION_DELETE).apply {
                     data = Uri.parse("package:${app.packageName}")
                 }
@@ -3469,10 +3596,11 @@ class MainActivity : Activity() {
 
     private fun openDrawer() {
         hideKeyboard()
+        stopHubTimeTicker()
         if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
         drawerSearchInput.setText("")
-        refreshDrawerList("")
+        refreshDrawerList("", preserveScroll = false)
         showOverlayLayer(drawerLayer, fromOffsetX = 0f, fromOffsetY = dp(24).toFloat())
     }
 
@@ -3480,12 +3608,15 @@ class MainActivity : Activity() {
         hideKeyboard()
         if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
+        NotificationHubService.ensureBound(this, allowComponentBounce = true)
         renderHubContent()
         showOverlayLayer(hubLayer, fromOffsetX = -dp(24).toFloat(), fromOffsetY = 0f)
+        startHubTimeTicker()
     }
 
     private fun openSettings() {
         hideKeyboard()
+        stopHubTimeTicker()
         if (isRearrangingHome) setRearrangeMode(false)
         themedSheetOverlay.dismissImmediate()
         settingsLayer.scrollTo(0, 0)
@@ -3497,6 +3628,7 @@ class MainActivity : Activity() {
 
     private fun showHome() {
         hideKeyboard()
+        stopHubTimeTicker()
         themedSheetOverlay.dismissImmediate()
         hideOverlayLayer(drawerLayer)
         hideOverlayLayer(hubLayer)
@@ -3616,7 +3748,7 @@ class MainActivity : Activity() {
             }
             textCol.addView(TextView(this).apply {
                 text = t.label
-                textSize = 15.5f
+                textSize = 15.5f * t.effectiveUiTextScale(FontOverrides.THEME)
                 typeface = t.boldTypeface(this@MainActivity, FontOverrides.THEME)
                 setTextColor(if (selected) activeTheme.accent else activeTheme.textPrimary)
             })
@@ -4014,7 +4146,7 @@ class MainActivity : Activity() {
 
     private fun makeHalfButton(label: String, onClick: () -> Unit): View = TextView(this).apply {
         text = label
-        textSize = 13.5f
+        textSize = scaledSp(13.5f)
         gravity = Gravity.CENTER
         typeface = currentUiFont()
         setTextColor(activeTheme.textPrimary)
@@ -4079,7 +4211,7 @@ class MainActivity : Activity() {
         }
         row.addView(TextView(this).apply {
             text = label
-            textSize = 14f
+            textSize = scaledSp(14f)
             typeface = currentUiFont()
             setTextColor(activeTheme.textPrimary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -4096,7 +4228,7 @@ class MainActivity : Activity() {
     private fun makeSettingsActionRow(label: String, onClick: () -> Unit): View {
         val tv = TextView(this).apply {
             text = label
-            textSize = 14f
+            textSize = scaledSp(14f)
             typeface = currentUiFont()
             setTextColor(activeTheme.textPrimary)
             background = themeCardDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))

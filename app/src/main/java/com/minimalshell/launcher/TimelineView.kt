@@ -757,7 +757,7 @@ class TimelineView(
             })
             emptyBox.addView(TextView(context).apply {
                 text = "Tap + Add to plan for this day, or type \"- Meeting by 10am\" on Home."
-                textSize = 12.5f
+                textSize = 12.5f * theme.effectiveUiTextScale(lastFontOverride)
                 typeface = uiFont
                 gravity = Gravity.CENTER
                 setTextColor(theme.textSecondary)
@@ -917,7 +917,7 @@ class TimelineView(
         }
         titleRow.addView(TextView(context).apply {
             text = (if (task.done) "☑  " else "☐  ") + task.text
-            textSize = 14.5f
+            textSize = 14.5f * theme.effectiveUiTextScale(lastFontOverride)
             typeface = uiFont
             setTextColor(if (task.done) theme.textSecondary else theme.textPrimary)
             if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG

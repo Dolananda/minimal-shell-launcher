@@ -7,7 +7,7 @@ A lightweight, fast, distraction-free Android launcher built with pure Kotlin an
 ### Minimal Home Screen
 - **Clean Header & Immersive Mode:** Displays the current time (12h/24h, tap for alarms), date (tap for Timeline Calendar), battery percentage, and notification alert badge—with an optional **Hide top status bar** toggle in Settings.
 - **Upcoming Event Banner:** Automatically highlights your next scheduled event on Home with a live countdown (`NOW` / `in 20m`) and one-tap completion.
-- **Separated To-Do & Notes Cards:** Distinct **TO-DO** and **NOTES** cards on Home with theme-matched header icons, full untruncated text wrapping (with tap-to-expand for very long notes), multi-line editing via long-press, smart task sorting, inline scheduled time badges, and one-tap **Clear done**.
+- **Adaptive Scrollable To-Do & Notes Cards:** Distinct **TO-DO** and **NOTES** cards on Home with sticky theme-matched headers, independent smooth scrolling, and shrink-until-equal space budgeting so pinned apps always stay visible on Home—with untruncated text wrapping, multi-line editing via long-press, inline scheduled time badges, and one-tap **Clear done**.
 - **Drag-to-Rearrange Icon Grid:** Clean 3- or 4-column Home icon grid. Long-press any app for themed bottom sheets to **Rearrange Apps** (live drag-and-drop across rows), **Change Icon**, rename, unpin, hide, open App Info, or **Uninstall** directly.
 - **Quick Action Chips:** One-tap shortcuts for All Apps, Timeline, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
 
@@ -19,7 +19,7 @@ A lightweight, fast, distraction-free Android launcher built with pure Kotlin an
 - **6 Built-In Minimalist Icon Styles** powered by bundled open-source vectors (**Arcticons**, **Lucide**, and **Pixelarticons**): **Arcticons Line**, **Outline Tile**, **Soft Fill**, **Sticker**, **Pixel 24×24**, and **Minimal Dots**.
 - **4 Icon Shapes:** *Theme Shape*, *Squircle*, *Circle*, and *Sharp* (including consistent shape geometry on monogram fallbacks).
 - **6 Bundled Studio Fonts + Custom Font Import:** Ships with *Outfit*, *Space Grotesk*, *Playfair Serif*, *JetBrains Mono*, *Barlow Condensed*, and *Silkscreen Pixel* with true variable font weights—plus import any `.ttf` or `.otf` font from your device.
-- **8 Cohesive Themes & 100% Themed UI:** **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Nordic Frost**, **Kyoto Matcha**, **Cyber Amber**, **Bauhaus Swiss**, and **Midnight Rose**—with custom themed bottom sheets, animated toggles, and in-app toast banners (with one-tap **UNDO** when removing tasks or notes).
+- **6 Curated Themes & 100% Themed UI:** **Phosphor CRT**, **Nothing Dot**, **Editorial Ink**, **Kyoto Matcha**, **Cyber Amber**, and **Midnight Rose**—with balanced typography scaling across monospace/pixel themes, generalized vector fallback icons for unmapped apps, custom themed bottom sheets, animated toggles, and in-app toast banners (with one-tap **UNDO**).
 
 ### Notification Hub & Gestures
 - **One-Handed Hub UX:** Swipe right from Home to read incoming alerts as plain text; **swipe right on any notification card** to dismiss it, tap the **bottom-centered `✕`** to clear all notifications (automatically hidden when empty), long-press to mute noisy apps, or swipe left to return Home.

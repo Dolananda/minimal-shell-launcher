@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -23,24 +24,31 @@ data class NotificationEntry(
 class NotificationHubService : NotificationListenerService() {
 
     private val appLabelCache = ConcurrentHashMap<String, String>()
-    // Tracks (contentSignature -> originalTimestamp) per notification key so re-posted group items keep their true time
     private val trackedTimestamps = ConcurrentHashMap<String, Pair<String, Long>>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        isConnected = true
         refreshSnapshot()
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        isConnected = false
         appLabelCache.clear()
         trackedTimestamps.clear()
         if (instance === this) instance = null
+        runCatching {
+            if (isPermissionGranted(applicationContext)) {
+                requestRebind(ComponentName(applicationContext, NotificationHubService::class.java))
+            }
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        isConnected = false
         appLabelCache.clear()
         trackedTimestamps.clear()
         if (instance === this) instance = null
@@ -67,21 +75,22 @@ class NotificationHubService : NotificationListenerService() {
 
     private fun resolveTrueTimestamp(sbn: StatusBarNotification, contentSig: String, now: Long): Long {
         val notifWhen = sbn.notification.`when`
-        // Valid real-world timestamp (after 2020-01-01 and not in the future)
         val hasValidWhen = notifWhen in 1_577_836_800_000L..(now + 60_000L)
         val prev = trackedTimestamps[sbn.key]
 
         val chosen = when {
-            // Unchanged notification silently re-posted by a notification group update: preserve original time
             prev != null && prev.first == contentSig -> {
                 if (hasValidWhen && notifWhen < prev.second) notifWhen else prev.second
             }
-            // Genuine new or updated notification: prefer the app's own event timestamp (`when`) over re-post time
             hasValidWhen -> notifWhen
             else -> sbn.postTime
         }
         trackedTimestamps[sbn.key] = contentSig to chosen
         return chosen
+    }
+
+    fun refreshNow() {
+        refreshSnapshot()
     }
 
     private fun refreshSnapshot() {
@@ -127,6 +136,15 @@ class NotificationHubService : NotificationListenerService() {
         @Volatile
         private var instance: NotificationHubService? = null
 
+        @Volatile
+        private var isConnected: Boolean = false
+
+        @Volatile
+        private var lastRebindAttemptMs: Long = 0L
+
+        @Volatile
+        private var lastComponentBounceMs: Long = 0L
+
         private val snapshot = CopyOnWriteArrayList<NotificationEntry>()
 
         @Volatile
@@ -147,6 +165,44 @@ class NotificationHubService : NotificationListenerService() {
         fun clearAll(mutedPackages: Set<String> = emptySet()) {
             val keys = getEntries(mutedPackages).map { it.key }
             keys.forEach { key -> runCatching { instance?.cancelNotification(key) } }
+        }
+
+        fun ensureBound(context: Context, allowComponentBounce: Boolean = false) {
+            val appCtx = context.applicationContext
+            if (!isPermissionGranted(appCtx)) return
+
+            val active = instance
+            if (isConnected && active != null) {
+                active.refreshNow()
+                return
+            }
+
+            val now = System.currentTimeMillis()
+            val cn = ComponentName(appCtx, NotificationHubService::class.java)
+
+            if (now - lastRebindAttemptMs >= 4_000L) {
+                lastRebindAttemptMs = now
+                runCatching { requestRebind(cn) }
+            }
+
+            // Force rebind on OEM ROMs (MIUI/HyperOS/ColorOS) that drop notification listeners across APK updates
+            if (allowComponentBounce && now - lastComponentBounceMs >= 25_000L) {
+                lastComponentBounceMs = now
+                runCatching {
+                    val pm = appCtx.packageManager
+                    pm.setComponentEnabledSetting(
+                        cn,
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP
+                    )
+                    pm.setComponentEnabledSetting(
+                        cn,
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP
+                    )
+                    requestRebind(cn)
+                }
+            }
         }
 
         fun isPermissionGranted(context: Context): Boolean {

@@ -2624,6 +2624,7 @@ class MainActivity : Activity() {
                     }
                 }
                 setOnLongClickListener {
+                    if (isSwipingHubCard || abs(translationX) > 1f) return@setOnLongClickListener true
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     showHubEntryOptions(entry)
                     true
@@ -2699,9 +2700,13 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
+                    if (abs(dx) > slop || abs(dy) > slop) {
+                        v.cancelLongPress()
+                    }
                     if (!swipingRight && dx > slop && dx > abs(dy) * 1.25f) {
                         swipingRight = true
                         isSwipingHubCard = true
+                        v.cancelLongPress()
                         v.parent?.requestDisallowInterceptTouchEvent(true)
                         v.isPressed = false
                     }

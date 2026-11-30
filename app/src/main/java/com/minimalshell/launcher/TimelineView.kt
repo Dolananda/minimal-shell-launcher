@@ -4,7 +4,10 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.text.TextUtils
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.animation.DecelerateInterpolator
+import kotlin.math.abs
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -47,7 +50,43 @@ class TimelineView(
     private var insetRightPx = 0
     private var insetBottomPx = 0
 
+    // Cached render inputs so horizontal swipes on the calendar re-render smoothly
+    private var lastTasks: List<TaskItem> = emptyList()
+    private var lastTheme: LauncherTheme = Themes.NOTHING_DOT
+    private var lastFontOverride: String = FontOverrides.THEME
+    private var lastUse24h: Boolean = true
+    private var touchStartedInCalendar = false
+    private val calendarSwipeDetector: GestureDetector
+
     init {
+        calendarSwipeDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                if (e1 == null) return false
+                val dx = e2.x - e1.x
+                val dy = e2.y - e1.y
+                if (abs(dx) > context.dp(44) && abs(dx) > abs(dy) * 1.25f && abs(velocityX) > 250f) {
+                    val delta = if (dx < 0) 1 else -1
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    val todayStart = ScheduleParser.startOfDayMillis(System.currentTimeMillis())
+                    if (isMonthMode) {
+                        shiftMonth(delta, todayStart)
+                    } else {
+                        selectedDayStartMillis += delta * 7 * 86_400_000L
+                        syncDisplayedMonth()
+                    }
+                    render(lastTasks, lastTheme, lastFontOverride, lastUse24h)
+                    animateCalendarSlide(fromRight = delta > 0)
+                    return true
+                }
+                return false
+            }
+        })
+
         val cal = Calendar.getInstance()
         displayedYear = cal.get(Calendar.YEAR)
         displayedMonth = cal.get(Calendar.MONTH)
@@ -120,6 +159,45 @@ class TimelineView(
         addView(scrollView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
+    fun isTouchInsideCalendar(ev: MotionEvent): Boolean {
+        if (calendarContainer.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        calendarContainer.getLocationOnScreen(loc)
+        val x = ev.rawX
+        val y = ev.rawY
+        return x >= loc[0] && x <= loc[0] + calendarContainer.width &&
+            y >= loc[1] && y <= loc[1] + calendarContainer.height
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            touchStartedInCalendar = isTouchInsideCalendar(ev)
+        }
+        if (touchStartedInCalendar && calendarSwipeDetector.onTouchEvent(ev)) {
+            touchStartedInCalendar = false
+            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            return true
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            touchStartedInCalendar = false
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun animateCalendarSlide(fromRight: Boolean) {
+        calendarContainer.animate().cancel()
+        calendarContainer.translationX = (if (fromRight) context.dp(28) else -context.dp(28)).toFloat()
+        calendarContainer.alpha = 0.65f
+        calendarContainer.animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(140L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
     fun resetToToday() {
         val now = System.currentTimeMillis()
         selectedDayStartMillis = ScheduleParser.startOfDayMillis(now)
@@ -147,6 +225,10 @@ class TimelineView(
         fontOverride: String,
         use24h: Boolean
     ) {
+        lastTasks = tasks
+        lastTheme = theme
+        lastFontOverride = fontOverride
+        lastUse24h = use24h
         val now = System.currentTimeMillis()
         val todayStart = ScheduleParser.startOfDayMillis(now)
 
@@ -839,8 +921,7 @@ class TimelineView(
             typeface = uiFont
             setTextColor(if (task.done) theme.textSecondary else theme.textPrimary)
             if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(context.dp(2).toFloat(), 1f)
             layoutParams = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         card.addView(titleRow)

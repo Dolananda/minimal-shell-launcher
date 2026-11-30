@@ -330,6 +330,7 @@ CATEGORY_ICONS = {
     "gallery":    (["image", "image-gallery", "picture"], ["image"]),
     "todo":       (["checkbox-on", "check-box", "check", "list-box"], ["square-check", "check-square", "list-todo"]),
     "notes":      (["notes", "note", "edit-box", "article"], ["notebook-pen", "file-text"]),
+    "trash":      (["trash", "trash-alt"], ["trash-2", "trash"]),
     "files":      (["folder", "file"], ["folder"]),
     "settings":   (["sliders", "sliders-2", "cog", "wrench"], ["settings", "sliders-horizontal"]),
     "store":      (["shopping-bag", "cart", "store"], ["shopping-bag"]),

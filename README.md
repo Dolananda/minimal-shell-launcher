@@ -7,13 +7,13 @@ A lightweight, fast, distraction-free Android launcher built with pure Kotlin an
 ### Minimal Home Screen
 - **Clean Header & Immersive Mode:** Displays the current time (12h/24h, tap for alarms), date (tap for Timeline Calendar), battery percentage, and notification alert badge—with an optional **Hide top status bar** toggle in Settings.
 - **Upcoming Event Banner:** Automatically highlights your next scheduled event on Home with a live countdown (`NOW` / `in 20m`) and one-tap completion.
-- **Separated To-Do & Notes Cards:** Distinct **TO-DO** and **NOTES** cards on Home, each featuring a theme-matched header icon, smart task sorting (active above completed), inline scheduled time badges, and one-tap **Clear done**.
-- **Drag-to-Rearrange Icon Grid:** Clean 3- or 4-column Home icon grid. Long-press any app for themed bottom sheets to **Rearrange Apps** (live drag-and-drop across rows), **Change Icon**, rename, unpin, hide, or open App Info.
+- **Separated To-Do & Notes Cards:** Distinct **TO-DO** and **NOTES** cards on Home with theme-matched header icons, full untruncated text wrapping (with tap-to-expand for very long notes), multi-line editing via long-press, smart task sorting, inline scheduled time badges, and one-tap **Clear done**.
+- **Drag-to-Rearrange Icon Grid:** Clean 3- or 4-column Home icon grid. Long-press any app for themed bottom sheets to **Rearrange Apps** (live drag-and-drop across rows), **Change Icon**, rename, unpin, hide, open App Info, or **Uninstall** directly.
 - **Quick Action Chips:** One-tap shortcuts for All Apps, Timeline, Notification Hub, To-Do, Note, Focus timer, Torch, and Calculator.
 
 ### Smart To-Do → Timeline Calendar
 - **Natural Time Parsing:** Type `- Be at that place by 10am`, `- Call dad at 6:30 pm`, `- Gym tomorrow 7am`, `- Standup in 30m`, or `- Doctor on Fri 4pm` in the command bar—MinimalShell extracts the schedule reliably with a live preview before saving.
-- **Built-In Themed Month & Week Calendar:** Switch between a full **Month Calendar** (`MO`) with multi-month navigation (`‹` / `›`, event dots, and one-tap `TODAY` return) and a compact **Week Strip** (`WK`) to plan tasks months in advance, paired with a chronological daily timeline, live `NOW` line, and `+ Add`.
+- **Built-In Themed Month & Week Calendar:** Switch between a full **Month Calendar** (`MO`) and compact **Week Strip** (`WK`), swipe left/right directly across the calendar (or tap `‹` / `›`) to jump across months and weeks, see event dots, tap `TODAY` to return, and manage a chronological daily timeline with a live `NOW` line.
 
 ### Built-In Icons, Shapes & Studio Fonts (Zero Setup Required)
 - **6 Built-In Minimalist Icon Styles** powered by bundled open-source vectors (**Arcticons**, **Lucide**, and **Pixelarticons**): **Arcticons Line**, **Outline Tile**, **Soft Fill**, **Sticker**, **Pixel 24×24**, and **Minimal Dots**.

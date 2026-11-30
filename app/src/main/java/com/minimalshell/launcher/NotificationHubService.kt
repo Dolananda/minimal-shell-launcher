@@ -23,6 +23,8 @@ data class NotificationEntry(
 class NotificationHubService : NotificationListenerService() {
 
     private val appLabelCache = ConcurrentHashMap<String, String>()
+    // Tracks (contentSignature -> originalTimestamp) per notification key so re-posted group items keep their true time
+    private val trackedTimestamps = ConcurrentHashMap<String, Pair<String, Long>>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -33,12 +35,14 @@ class NotificationHubService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         appLabelCache.clear()
+        trackedTimestamps.clear()
         if (instance === this) instance = null
     }
 
     override fun onDestroy() {
         super.onDestroy()
         appLabelCache.clear()
+        trackedTimestamps.clear()
         if (instance === this) instance = null
     }
 
@@ -47,6 +51,7 @@ class NotificationHubService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        sbn?.key?.let { trackedTimestamps.remove(it) }
         refreshSnapshot()
     }
 
@@ -60,8 +65,30 @@ class NotificationHubService : NotificationListenerService() {
         return resolved
     }
 
+    private fun resolveTrueTimestamp(sbn: StatusBarNotification, contentSig: String, now: Long): Long {
+        val notifWhen = sbn.notification.`when`
+        // Valid real-world timestamp (after 2020-01-01 and not in the future)
+        val hasValidWhen = notifWhen in 1_577_836_800_000L..(now + 60_000L)
+        val prev = trackedTimestamps[sbn.key]
+
+        val chosen = when {
+            // Unchanged notification silently re-posted by a notification group update: preserve original time
+            prev != null && prev.first == contentSig -> {
+                if (hasValidWhen && notifWhen < prev.second) notifWhen else prev.second
+            }
+            // Genuine new or updated notification: prefer the app's own event timestamp (`when`) over re-post time
+            hasValidWhen -> notifWhen
+            else -> sbn.postTime
+        }
+        trackedTimestamps[sbn.key] = contentSig to chosen
+        return chosen
+    }
+
     private fun refreshSnapshot() {
         val current = runCatching { activeNotifications }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        val activeKeys = HashSet<String>(current.size)
+
         val list = current
             .filter { sbn ->
                 sbn.packageName != packageName &&
@@ -75,18 +102,22 @@ class NotificationHubService : NotificationListenerService() {
                     ?: extras?.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
                 if (title.isEmpty() && text.isEmpty()) return@mapNotNull null
 
+                activeKeys.add(sbn.key)
+                val trueTime = resolveTrueTimestamp(sbn, "$title|$text", now)
+
                 NotificationEntry(
                     key = sbn.key,
                     packageName = sbn.packageName,
                     appLabel = resolveAppLabel(sbn.packageName),
                     title = title,
                     text = text,
-                    postTime = sbn.postTime,
+                    postTime = trueTime,
                     contentIntent = sbn.notification.contentIntent
                 )
             }
             .sortedByDescending { it.postTime }
 
+        trackedTimestamps.keys.retainAll(activeKeys)
         snapshot.clear()
         snapshot.addAll(list)
         onChanged?.invoke()

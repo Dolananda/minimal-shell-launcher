@@ -1,6 +1,7 @@
 package com.minimalshell.launcher
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +13,7 @@ import android.view.ViewGroup
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -19,6 +21,7 @@ class ThemedToastOverlay(context: Context) : FrameLayout(context) {
 
     private val handler = Handler(Looper.getMainLooper())
     private val pill = LinearLayout(context)
+    private val iconView = ImageView(context)
     private val dotView = View(context)
     private val msgText = TextView(context)
     private val actionBtn = TextView(context)
@@ -39,6 +42,12 @@ class ThemedToastOverlay(context: Context) : FrameLayout(context) {
         pill.gravity = Gravity.CENTER_VERTICAL
         pill.elevation = context.dp(8).toFloat()
         pill.setPadding(context.dp(14), context.dp(11), context.dp(14), context.dp(11))
+
+        iconView.scaleType = ImageView.ScaleType.FIT_CENTER
+        iconView.visibility = View.GONE
+        pill.addView(iconView, LinearLayout.LayoutParams(context.dp(16), context.dp(16)).apply {
+            rightMargin = context.dp(10)
+        })
 
         pill.addView(dotView, LinearLayout.LayoutParams(context.dp(7), context.dp(7)).apply {
             rightMargin = context.dp(10)
@@ -94,6 +103,7 @@ class ThemedToastOverlay(context: Context) : FrameLayout(context) {
         fontOverride: String,
         durationMs: Long = 2200L,
         aboveCommandBar: Boolean = true,
+        iconBitmap: Bitmap? = null,
         actionLabel: String? = null,
         onAction: (() -> Unit)? = null
     ) {
@@ -107,12 +117,21 @@ class ThemedToastOverlay(context: Context) : FrameLayout(context) {
             radiusDp = radius,
             strokeDp = 1
         )
-        dotView.background = context.roundedDrawable(
-            fillColor = theme.accent,
-            strokeColor = Color.TRANSPARENT,
-            radiusDp = if (theme.cornerRadiusDp == 0) 0 else 4,
-            strokeDp = 0
-        )
+
+        if (iconBitmap != null) {
+            dotView.visibility = View.GONE
+            iconView.setImageBitmap(iconBitmap)
+            iconView.visibility = View.VISIBLE
+        } else {
+            iconView.visibility = View.GONE
+            dotView.background = context.roundedDrawable(
+                fillColor = theme.accent,
+                strokeColor = Color.TRANSPARENT,
+                radiusDp = if (theme.cornerRadiusDp == 0) 0 else 4,
+                strokeDp = 0
+            )
+            dotView.visibility = View.VISIBLE
+        }
 
         msgText.text = message
         msgText.setTextColor(theme.textPrimary)

@@ -2,6 +2,7 @@ package com.minimalshell.launcher
 
 import android.content.Context
 import android.graphics.Color
+import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -113,7 +114,8 @@ class ThemedSheetOverlay(context: Context) : FrameLayout(context) {
         theme: LauncherTheme,
         fontOverride: String,
         onSave: (String) -> Unit,
-        onReset: (() -> Unit)? = null
+        onReset: (() -> Unit)? = null,
+        multiLine: Boolean = false
     ) {
         prepareSheet(title, null, theme, fontOverride)
 
@@ -122,21 +124,33 @@ class ThemedSheetOverlay(context: Context) : FrameLayout(context) {
             setText(initialText)
             this.hint = hint
             textSize = 15.5f
-            isSingleLine = true
-            imeOptions = EditorInfo.IME_ACTION_DONE
+            if (multiLine) {
+                isSingleLine = false
+                minLines = 2
+                maxLines = 6
+                gravity = Gravity.TOP or Gravity.START
+                inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            } else {
+                isSingleLine = true
+                imeOptions = EditorInfo.IME_ACTION_DONE
+            }
             typeface = theme.uiTypeface(context, fontOverride)
             setTextColor(theme.textPrimary)
             setHintTextColor(theme.textSecondary)
             background = context.roundedDrawable(theme.surface, theme.accent, radius, 1)
             setPadding(context.dp(14), context.dp(12), context.dp(14), context.dp(12))
             setSelection(text.length)
-            setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_DONE) {
-                    val value = text.toString()
-                    dismissImmediate()
-                    onSave(value)
-                    true
-                } else false
+            if (!multiLine) {
+                setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == EditorInfo.IME_ACTION_DONE) {
+                        val value = text.toString()
+                        dismissImmediate()
+                        onSave(value)
+                        true
+                    } else false
+                }
             }
         }
         activeInput = input

@@ -399,6 +399,13 @@ class BundledIconEngine(private val context: Context) {
                 "notes" -> {
                     canvas.drawRoundRect(RectF(cx - r, cy - r, cx + r, cy + r), r * 0.35f, r * 0.35f, fill)
                 }
+                "trash" -> {
+                    canvas.drawLine(w * 0.20f, w * 0.28f, w * 0.80f, w * 0.28f, stroke)
+                    canvas.drawLine(w * 0.38f, w * 0.16f, w * 0.62f, w * 0.16f, stroke)
+                    canvas.drawRoundRect(RectF(w * 0.27f, w * 0.28f, w * 0.73f, w * 0.84f), w * 0.08f, w * 0.08f, stroke)
+                    canvas.drawLine(w * 0.43f, w * 0.44f, w * 0.43f, w * 0.70f, stroke)
+                    canvas.drawLine(w * 0.57f, w * 0.44f, w * 0.57f, w * 0.70f, stroke)
+                }
                 else -> {
                     canvas.drawCircle(cx, cy, r, stroke)
                     canvas.drawCircle(cx, cy, r * 0.38f, fill)
@@ -437,6 +444,12 @@ class BundledIconEngine(private val context: Context) {
                     0x27C4, 0x2004, 0x2FE4, 0x2004,
                     0x2FE4, 0x2004, 0x2784, 0x2004,
                     0x3FFC, 0x0000, 0x0000, 0x0000
+                )
+                "trash" -> intArrayOf(
+                    0x0000, 0x03C0, 0x03C0, 0x3FFC,
+                    0x3FFC, 0x1008, 0x1248, 0x1248,
+                    0x1248, 0x1248, 0x1248, 0x1008,
+                    0x1FF8, 0x1FF8, 0x0000, 0x0000
                 )
                 else -> intArrayOf(
                     0x0000, 0x1818, 0x1818, 0x7FFE,
@@ -486,6 +499,13 @@ class BundledIconEngine(private val context: Context) {
                     canvas.drawLine(w * 0.30f, w * 0.38f, w * 0.70f, w * 0.38f, p)
                     canvas.drawLine(w * 0.30f, w * 0.56f, w * 0.70f, w * 0.56f, p)
                     canvas.drawLine(w * 0.30f, w * 0.73f, w * 0.56f, w * 0.73f, p)
+                }
+                "trash" -> {
+                    canvas.drawLine(w * 0.16f, w * 0.28f, w * 0.84f, w * 0.28f, p)
+                    canvas.drawRoundRect(RectF(w * 0.36f, w * 0.12f, w * 0.64f, w * 0.28f), r * 0.5f, r * 0.5f, p)
+                    canvas.drawRoundRect(RectF(w * 0.24f, w * 0.28f, w * 0.76f, w * 0.86f), r, r, p)
+                    canvas.drawLine(w * 0.42f, w * 0.44f, w * 0.42f, w * 0.70f, p)
+                    canvas.drawLine(w * 0.58f, w * 0.44f, w * 0.58f, w * 0.70f, p)
                 }
                 else -> {
                     canvas.drawRoundRect(RectF(pad, w * 0.22f, w - pad, w - pad), r, r, p)

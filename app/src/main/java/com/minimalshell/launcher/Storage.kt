@@ -273,6 +273,15 @@ class Storage(context: Context) {
         return item
     }
 
+    fun updateTask(id: Long, newText: String, scheduledAt: Long?, allDay: Boolean) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        val list = getTasks().map {
+            if (it.id == id) it.copy(text = trimmed, scheduledAt = scheduledAt, allDay = allDay) else it
+        }
+        saveTasks(list)
+    }
+
     fun updateTaskSchedule(id: Long, scheduledAt: Long?, allDay: Boolean) {
         val list = getTasks().map {
             if (it.id == id) it.copy(scheduledAt = scheduledAt, allDay = allDay) else it
@@ -316,6 +325,15 @@ class Storage(context: Context) {
     fun addNote(text: String) {
         val list = getNotes()
         list.add(0, NoteItem(System.currentTimeMillis(), text.trim()))
+        saveNotes(list)
+    }
+
+    fun updateNote(id: Long, newText: String) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        val list = getNotes().map {
+            if (it.id == id) it.copy(text = trimmed) else it
+        }
         saveNotes(list)
     }
 

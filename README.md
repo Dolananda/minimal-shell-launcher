@@ -86,3 +86,7 @@ Export and import your full setup—pinned apps, scheduled tasks, notes, custom 
 - **Source Code:** Licensed under the [GNU General Public License v3.0](LICENSE).
 - **Icons:** [Arcticons](https://github.com/Arcticons-Team/Arcticons) (CC BY-SA 4.0), [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT), and [Lucide](https://github.com/lucide-icons/lucide) (ISC).
 - **Fonts:** [Outfit](https://fonts.google.com/specimen/Outfit), [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk), [Playfair Display](https://fonts.google.com/specimen/Playfair+Display), [JetBrains Mono](https://fonts.google.com/specimen/JetBrains+Mono), [Barlow Condensed](https://fonts.google.com/specimen/Barlow+Condensed), and [Silkscreen](https://fonts.google.com/specimen/Silkscreen) via Google Fonts (SIL Open Font License 1.1).
+
+---
+
+*Development note: Built with AI coding assistance; UX, theming, testing, and maintenance are done by hand.*

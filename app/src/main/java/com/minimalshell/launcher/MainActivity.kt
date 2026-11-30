@@ -1734,8 +1734,7 @@ class MainActivity : Activity() {
             notesCard.addView(makeCardHeader("notes", notesTitle))
 
             notes.forEachIndexed { idx, note ->
-                val isLongNote = note.text.length > 220 || note.text.count { it == '
-' } >= 4
+                val isLongNote = note.text.length > 220 || note.text.count { it == '\n' } >= 4
                 val isExpanded = note.id in expandedNoteIds
 
                 val noteBox = LinearLayout(this).apply {
@@ -2898,8 +2897,7 @@ class MainActivity : Activity() {
     private fun showNoteOptionsSheet(note: NoteItem) {
         themedSheetOverlay.showActionSheet(
             title = "Note",
-            subtitle = note.text.replace('
-', ' '),
+            subtitle = note.text.replace('\n', ' '),
             actions = listOf(
                 SheetAction("Edit note", accent = true) {
                     themedSheetOverlay.showTextInputSheet(

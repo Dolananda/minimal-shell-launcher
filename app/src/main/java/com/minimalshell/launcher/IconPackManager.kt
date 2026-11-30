@@ -325,7 +325,7 @@ class IconPackManager(private val context: Context) {
         val radiusPx = (w * (theme.tileRadiusDp / 48f)).coerceIn(0f, w * 0.42f)
 
         if (framed) {
-            val strokeW = context.dp(if (theme.id == Themes.BAUHAUS_SWISS.id) 2 else 1).toFloat().coerceAtLeast(1f)
+            val strokeW = context.dp(1).toFloat().coerceAtLeast(1f)
             val half = strokeW / 2f
             val tileRect = RectF(half, half, w - half, w - half)
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

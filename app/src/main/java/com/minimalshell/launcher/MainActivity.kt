@@ -2,6 +2,7 @@ package com.minimalshell.launcher
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityOptions
 import android.view.WindowInsets
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
@@ -16,6 +17,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -1113,8 +1115,8 @@ class MainActivity : Activity() {
             dividerHeight = 0
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-            setOnItemClickListener { _, _, position, _ ->
-                drawerFilteredApps.getOrNull(position)?.let { requestLaunchApp(it) }
+            setOnItemClickListener { _, view, position, _ ->
+                drawerFilteredApps.getOrNull(position)?.let { requestLaunchApp(it, view) }
             }
             setOnItemLongClickListener { _, _, position, _ ->
                 drawerFilteredApps.getOrNull(position)?.let { showAppOptionsDialog(it) }
@@ -1829,7 +1831,7 @@ class MainActivity : Activity() {
             builtInStyle = storage.iconStyle,
             iconShape = storage.iconShape,
             rearrangeMode = isRearrangingHome,
-            onClick = { app -> launchDirectly(app) },
+            onClick = { app, tileView -> launchDirectly(app, tileView) },
             onLongClick = { app -> showAppOptionsDialog(app) },
             onReordered = { newOrder ->
                 storage.savePinnedPackages(newOrder)
@@ -1955,7 +1957,7 @@ class MainActivity : Activity() {
                     setOnClickListener {
                         commandInput.setText("")
                         hideKeyboard()
-                        requestLaunchApp(app)
+                        requestLaunchApp(app, this)
                     }
                 }
                 val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
@@ -2983,30 +2985,68 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun requestLaunchApp(app: AppEntry) {
+    private fun requestLaunchApp(app: AppEntry, sourceView: View? = null) {
         val isEssential = app.packageName in storage.getPinnedPackages()
         if (!storage.frictionEnabled || isEssential) {
-            launchDirectly(app)
+            launchDirectly(app, sourceView)
         } else {
             hideKeyboard()
             keypadOverlay.show(
                 appName = app.label,
                 theme = activeTheme,
                 fontOverride = storage.fontOverride,
-                onSuccess = { launchDirectly(app) },
+                onSuccess = { launchDirectly(app, null) },
                 onCancel = { storage.incrementPausedAvoided() }
             )
         }
     }
 
-    private fun launchDirectly(app: AppEntry) {
+    private fun buildLaunchOptions(intent: Intent, sourceView: View?): Bundle? = runCatching {
+        val anchor = sourceView?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }
+        if (anchor != null) {
+            val loc = IntArray(2)
+            anchor.getLocationOnScreen(loc)
+            intent.sourceBounds = Rect(loc[0], loc[1], loc[0] + anchor.width, loc[1] + anchor.height)
+            ActivityOptions.makeClipRevealAnimation(
+                anchor,
+                0,
+                0,
+                anchor.width,
+                anchor.height
+            ).toBundle()
+        } else if (rootFrame.isAttachedToWindow && rootFrame.width > 0 && rootFrame.height > 0) {
+            val size = dp(72)
+            val startX = ((rootFrame.width - size) / 2).coerceAtLeast(0)
+            val startY = ((rootFrame.height - size) / 2).coerceAtLeast(0)
+            val loc = IntArray(2)
+            rootFrame.getLocationOnScreen(loc)
+            intent.sourceBounds = Rect(
+                loc[0] + startX,
+                loc[1] + startY,
+                loc[0] + startX + size,
+                loc[1] + startY + size
+            )
+            ActivityOptions.makeClipRevealAnimation(
+                rootFrame,
+                startX,
+                startY,
+                size,
+                size
+            ).toBundle()
+        } else {
+            null
+        }
+    }.getOrNull()
+
+    private fun launchDirectly(app: AppEntry, sourceView: View? = null) {
         storage.incrementLaunches()
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             component = ComponentName(app.packageName, app.activityName)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
-        safeStartActivity(intent, "Unable to open ${app.label}")
+        val launchOpts = buildLaunchOptions(intent, sourceView)
+        safeStartActivity(intent, "Unable to open ${app.label}", launchOpts)
     }
 
     private fun canUninstallPackage(packageName: String): Boolean = runCatching {
@@ -4111,9 +4151,10 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun safeStartActivity(intent: Intent, fallbackMsg: String) {
-        runCatching { startActivity(intent) }
-            .onFailure { showToast(fallbackMsg) }
+    private fun safeStartActivity(intent: Intent, fallbackMsg: String, options: Bundle? = null) {
+        runCatching {
+            if (options != null) startActivity(intent, options) else startActivity(intent)
+        }.onFailure { showToast(fallbackMsg) }
     }
 
     private fun hideKeyboard() {

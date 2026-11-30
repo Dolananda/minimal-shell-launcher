@@ -29,7 +29,7 @@ class EssentialsGridView(context: Context) : FrameLayout(context) {
     private val cellViews = mutableListOf<LinearLayout>()
     private var dropSlotView: View? = null
 
-    private var onAppClick: ((AppEntry) -> Unit)? = null
+    private var onAppClick: ((AppEntry, View) -> Unit)? = null
     private var onAppLongClick: ((AppEntry) -> Unit)? = null
     private var onOrderChanged: ((List<String>) -> Unit)? = null
 
@@ -66,7 +66,7 @@ class EssentialsGridView(context: Context) : FrameLayout(context) {
         builtInStyle: String,
         iconShape: String,
         rearrangeMode: Boolean,
-        onClick: (AppEntry) -> Unit,
+        onClick: (AppEntry, View) -> Unit,
         onLongClick: (AppEntry) -> Unit,
         onReordered: (List<String>) -> Unit
     ) {
@@ -158,7 +158,7 @@ class EssentialsGridView(context: Context) : FrameLayout(context) {
                 }
                 setPadding(context.dp(4), context.dp(6), context.dp(4), context.dp(6))
                 if (!rearrangeMode) {
-                    setOnClickListener { onAppClick?.invoke(app) }
+                    setOnClickListener { onAppClick?.invoke(app, this) }
                     setOnLongClickListener {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         onAppLongClick?.invoke(app)

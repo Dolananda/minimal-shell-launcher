@@ -87,15 +87,15 @@ class Storage(context: Context) {
         set(value) = prefs.edit().putInt("home_grid_columns", value.coerceIn(3, 4)).apply()
 
     var frictionEnabled: Boolean
-        get() = prefs.getBoolean("friction_enabled", true)
+        get() = prefs.getBoolean("friction_enabled", false)
         set(value) = prefs.edit().putBoolean("friction_enabled", value).apply()
 
     var directCallEnabled: Boolean
-        get() = prefs.getBoolean("direct_call_enabled", true)
+        get() = prefs.getBoolean("direct_call_enabled", false)
         set(value) = prefs.edit().putBoolean("direct_call_enabled", value).apply()
 
     var autoLaunchEnabled: Boolean
-        get() = prefs.getBoolean("auto_launch_enabled", true)
+        get() = prefs.getBoolean("auto_launch_enabled", false)
         set(value) = prefs.edit().putBoolean("auto_launch_enabled", value).apply()
 
     var seededDefaults: Boolean

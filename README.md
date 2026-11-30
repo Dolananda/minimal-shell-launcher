@@ -69,7 +69,7 @@ Open from Settings (`⋯ → Insights`) or `/insights`:
 | `!<duration> [label]` / `timer ...` | Start a timer (e.g. `!10m tea`, `!90s`) |
 | `alarm <HH:MM[am/pm]> [label]` | Set an alarm directly |
 | `focus [minutes]` / `pomo` | Start an in-launcher Focus countdown (silences Hub badge) |
-| `call` / `msg` / `wa <target> [text]` | Direct call, SMS, or WhatsApp chat with live contact lookup |
+| `call` / `msg` / `wa <target> [text]` | Open dialer, SMS, or WhatsApp chat with live contact lookup |
 | `map <place>` / `maps <place>` | Search Maps |
 | `torch` / `wifi` / `bt` / `dnd` | Toggle flashlight or open quick system settings |
 | `? <query>` / `= <expression>` | Web search or inline calculator (tap `→` to copy) |

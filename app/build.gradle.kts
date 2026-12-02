@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 10
-        versionName = System.getenv("RELEASE_VERSION")?.takeIf { it.isNotBlank() } ?: "1.6.4-dev"
+        versionName = System.getenv("RELEASE_VERSION")?.takeIf { it.isNotBlank() } ?: "1.7.0"
     }
 
     signingConfigs {
@@ -41,9 +41,12 @@ android {
                 "proguard-rules.pro"
             )
             val ksPath = System.getenv("KEYSTORE_PATH")
+            val isReleaseTask = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true) || it.contains("bundle", ignoreCase = true)
+            }
             signingConfig = when {
                 !ksPath.isNullOrBlank() -> signingConfigs.getByName("release")
-                System.getenv("CI") == "true" -> error("KEYSTORE_PATH is required for CI release builds")
+                System.getenv("CI") == "true" && isReleaseTask -> error("KEYSTORE_PATH is required for CI release builds")
                 else -> signingConfigs.getByName("debug")
             }
         }

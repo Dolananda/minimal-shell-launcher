@@ -52,7 +52,7 @@ class AppIconCache(
     ) {
         val style = IconStyles.resolve(builtInIconStyle, theme)
         val key = "$epoch|app|$packageName|${externalPackPkg ?: "bundled"}|$tintExternal|$framedExternal|" +
-            "${customExternalDrawable ?: ""}|${customBuiltInIconKey ?: ""}|$sizeDp|${theme.id}|${style.id}|$iconShape"
+            "${customExternalDrawable ?: ""}|${customBuiltInIconKey ?: ""}|$sizeDp|${theme.id}|${theme.iconFg}|${theme.iconTile}|${theme.iconBorder}|${theme.accent}|${style.id}|$iconShape"
         imageView.tag = key
 
         val existing = cache.get(key)
@@ -108,7 +108,7 @@ class AppIconCache(
         iconShape: String
     ) {
         val style = IconStyles.resolve(builtInIconStyle, theme)
-        val key = "$epoch|bp|$keyOrCategory|$sizeDp|${theme.id}|${style.id}|$iconShape"
+        val key = "$epoch|bp|$keyOrCategory|$sizeDp|${theme.id}|${theme.iconFg}|${theme.iconTile}|${theme.iconBorder}|${theme.accent}|${style.id}|$iconShape"
         imageView.tag = key
 
         val existing = cache.get(key)
@@ -147,7 +147,7 @@ class AppIconCache(
         tintExternal: Boolean,
         framedExternal: Boolean
     ) {
-        val key = "$epoch|ext|$packPkg|$drawableName|$sizeDp|${theme.id}|$tintExternal|$framedExternal"
+        val key = "$epoch|ext|$packPkg|$drawableName|$sizeDp|${theme.id}|${theme.iconFg}|${theme.iconTile}|${theme.iconBorder}|${theme.accent}|$tintExternal|$framedExternal"
         imageView.tag = key
 
         val existing = cache.get(key)

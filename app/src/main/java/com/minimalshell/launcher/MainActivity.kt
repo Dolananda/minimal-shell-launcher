@@ -51,7 +51,9 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.content.res.ColorStateList
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,6 +76,7 @@ class MainActivity : Activity() {
         private const val REQ_EXPORT_BACKUP = 103
         private const val REQ_IMPORT_BACKUP = 104
         private const val REQ_IMPORT_FONT = 105
+        private const val REQ_IMPORT_BG = 106
     }
 
     private lateinit var storage: Storage
@@ -81,6 +84,16 @@ class MainActivity : Activity() {
     private lateinit var iconPackManager: IconPackManager
     private lateinit var iconCache: AppIconCache
     private var activeTheme: LauncherTheme = Themes.NOTHING_DOT
+
+    private lateinit var customBgImageView: ImageView
+    private lateinit var overlayBgLayer: FrameLayout
+    private lateinit var overlayBgImageView: ImageView
+    private lateinit var overlayBgScrimView: View
+    private var settingsBgPreviewImage: ImageView? = null
+    private var settingsBgPreviewClock: TextView? = null
+    private var settingsBgPreviewLabel: TextView? = null
+    private var bgLoadToken = 0
+    private var bgBlurRunnable: Runnable? = null
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -563,6 +576,26 @@ class MainActivity : Activity() {
                     showToast("Could not load font (.ttf or .otf required)")
                 }
             }
+            REQ_IMPORT_BG -> {
+                showToast("Applying background…")
+                bgExecutor.execute {
+                    val ok = BackgroundManager.importFromUri(this, uri)
+                    if (ok) {
+                        BackgroundManager.loadBundle(this, storage.bgBlur, storage.bgLiquidGlass)
+                    }
+                    mainHandler.post {
+                        if (isDestroyed || isFinishing) return@post
+                        if (ok) {
+                            iconCache.invalidate()
+                            applyThemeToUI()
+                            if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
+                            showToast("Custom background applied")
+                        } else {
+                            showToast("Could not load image")
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -740,6 +773,18 @@ class MainActivity : Activity() {
     private fun buildUI() {
         rootFrame = FrameLayout(this)
 
+        customBgImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        rootFrame.addView(
+            customBgImageView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
         buildHomeLayer()
         buildDrawerLayer()
         buildHubLayer()
@@ -773,7 +818,20 @@ class MainActivity : Activity() {
         val match = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         )
+        overlayBgLayer = FrameLayout(this).apply {
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        overlayBgImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        overlayBgScrimView = View(this)
+        overlayBgLayer.addView(overlayBgImageView, match)
+        overlayBgLayer.addView(overlayBgScrimView, match)
+
         rootFrame.addView(homeLayer, match)
+        rootFrame.addView(overlayBgLayer, match)
         rootFrame.addView(drawerLayer, match)
         rootFrame.addView(hubLayer, match)
         rootFrame.addView(timelineView, match)
@@ -1314,7 +1372,16 @@ class MainActivity : Activity() {
     private fun scaledSp(baseSp: Float): Float = baseSp * activeTheme.effectiveUiTextScale(storage.fontOverride)
     private fun scaledClockSp(baseSp: Float): Float = baseSp * activeTheme.effectiveClockTextScale(storage.fontOverride)
 
-    private fun applyThemeToUI() {
+    private fun applyThemeToUI(reloadBackground: Boolean = true) {
+        val baseTheme = Themes.byId(storage.themeId)
+        val hasCustomBg = BackgroundManager.hasCustomBackground(this)
+        val glassOn = storage.bgLiquidGlass
+        activeTheme = if (hasCustomBg) {
+            BackgroundManager.resolveThemeFromCache(baseTheme, storage.bgOpacity)
+                .copy(liquidGlass = glassOn)
+        } else {
+            baseTheme.copy(liquidGlass = glassOn)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.statusBarColor = Color.TRANSPARENT
             window.navigationBarColor = Color.TRANSPARENT
@@ -1345,11 +1412,29 @@ class MainActivity : Activity() {
 
         val radius = activeTheme.cornerRadiusDp
         val pillRadius = minOf(radius + 6, 26)
-        rootFrame.setBackgroundColor(activeTheme.bg)
-        homeLayer.background = themeBackdropDrawable(activeTheme)
-        drawerLayer.background = themeBackdropDrawable(activeTheme)
-        hubLayer.background = themeBackdropDrawable(activeTheme)
+        if (hasCustomBg) {
+            rootFrame.setBackgroundColor(baseTheme.bg)
+            homeLayer.background = null
+            drawerLayer.background = null
+            hubLayer.background = null
+            overlayBgLayer.setBackgroundColor(baseTheme.bg)
+            if (glassOn) {
+                overlayBgScrimView.background = liquidGlassBackdropScrim(activeTheme.isLight)
+            } else {
+                overlayBgScrimView.setBackgroundColor(
+                    if (activeTheme.isLight) Color.argb(92, 248, 248, 250)
+                    else Color.argb(110, 6, 8, 12)
+                )
+            }
+        } else {
+            rootFrame.setBackgroundColor(activeTheme.bg)
+            homeLayer.background = themeBackdropDrawable(activeTheme)
+            drawerLayer.background = themeBackdropDrawable(activeTheme)
+            hubLayer.background = themeBackdropDrawable(activeTheme)
+            overlayBgLayer.visibility = View.GONE
+        }
         settingsLayer.background = themeBackdropDrawable(activeTheme)
+        if (reloadBackground) applyCustomBackground()
 
         clockText.setTextColor(activeTheme.textPrimary)
         clockText.typeface = currentClockFont()
@@ -1359,6 +1444,14 @@ class MainActivity : Activity() {
         metaText.setTextColor(activeTheme.textSecondary)
         metaText.typeface = currentUiFont()
         metaText.textSize = scaledSp(13f)
+        if (hasCustomBg && !activeTheme.isLight) {
+            val shadowColor = Color.argb(185, 0, 0, 0)
+            clockText.setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), shadowColor)
+            metaText.setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), shadowColor)
+        } else {
+            clockText.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            metaText.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        }
 
         focusPill.typeface = currentMonoFont()
         focusPill.setTextColor(activeTheme.accentText)
@@ -1370,11 +1463,17 @@ class MainActivity : Activity() {
 
         settingsIconBtn.setTextColor(activeTheme.textSecondary)
 
-        previewContainer.background = roundedDrawable(
-            activeTheme.surface, activeTheme.border, minOf(radius, 14), 1
-        )
+        previewContainer.background = if (activeTheme.liquidGlass) {
+            liquidGlassDrawable(activeTheme, minOf(radius, 14))
+        } else {
+            roundedDrawable(activeTheme.surface, activeTheme.border, minOf(radius, 14), 1)
+        }
 
-        commandBarContainer.background = roundedDrawable(activeTheme.surface, activeTheme.border, pillRadius, 1)
+        commandBarContainer.background = if (activeTheme.liquidGlass) {
+            liquidGlassDrawable(activeTheme, pillRadius)
+        } else {
+            roundedDrawable(activeTheme.surface, activeTheme.border, pillRadius, 1)
+        }
         commandInput.setTextColor(activeTheme.textPrimary)
         commandInput.setHintTextColor(activeTheme.textSecondary)
         commandInput.typeface = currentUiFont()
@@ -1390,18 +1489,22 @@ class MainActivity : Activity() {
         drawerSearchInput.setHintTextColor(activeTheme.textSecondary)
         drawerSearchInput.typeface = currentUiFont()
         drawerSearchInput.textSize = scaledSp(15f)
-        drawerSearchInput.background = roundedDrawable(
-            activeTheme.surface, activeTheme.border, minOf(radius, 14), 1
-        )
+        drawerSearchInput.background = if (activeTheme.liquidGlass) {
+            liquidGlassDrawable(activeTheme, minOf(radius, 14))
+        } else {
+            roundedDrawable(activeTheme.surface, activeTheme.border, minOf(radius, 14), 1)
+        }
 
         hubTitle.setTextColor(activeTheme.textSecondary)
         hubTitle.typeface = currentMonoFont()
         hubClearAllBtn.setTextColor(activeTheme.textPrimary)
         hubClearAllBtn.background = themeCardDrawable(activeTheme, radiusDp = if (activeTheme.cornerRadiusDp == 0) 0 else 26)
 
-        rearrangeBanner.background = roundedDrawable(
-            activeTheme.surface, activeTheme.accent, minOf(radius, 12), 1
-        )
+        rearrangeBanner.background = if (activeTheme.liquidGlass) {
+            liquidGlassDrawable(activeTheme, minOf(radius, 12), selected = true)
+        } else {
+            roundedDrawable(activeTheme.surface, activeTheme.accent, minOf(radius, 12), 1)
+        }
         rearrangeLabel.setTextColor(activeTheme.textPrimary)
         rearrangeLabel.typeface = currentMonoBoldFont()
         rearrangeDoneBtn.setTextColor(activeTheme.accentText)
@@ -1433,14 +1536,18 @@ class MainActivity : Activity() {
             commandSendBtn.background = themeAccentDrawable(activeTheme, radius)
             commandSendBtn.setTextColor(activeTheme.accentText)
         } else {
-            commandSendBtn.background = pressableDrawable(
-                fillColor = activeTheme.bg,
-                strokeColor = activeTheme.border,
-                pressedFillColor = activeTheme.surface,
-                pressedStrokeColor = activeTheme.accent,
-                radiusDp = radius,
-                strokeDp = 1
-            )
+            commandSendBtn.background = if (activeTheme.liquidGlass) {
+                themeCardDrawable(activeTheme, radius)
+            } else {
+                pressableDrawable(
+                    fillColor = activeTheme.bg,
+                    strokeColor = activeTheme.border,
+                    pressedFillColor = activeTheme.surface,
+                    pressedStrokeColor = activeTheme.accent,
+                    radiusDp = radius,
+                    strokeDp = 1
+                )
+            }
             commandSendBtn.setTextColor(activeTheme.textSecondary)
         }
     }
@@ -2697,7 +2804,11 @@ class MainActivity : Activity() {
         if (!NotificationHubService.isPermissionGranted(this)) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 14), 1)
+                background = if (activeTheme.liquidGlass) {
+                    liquidGlassDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 14))
+                } else {
+                    roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 14), 1)
+                }
                 setPadding(dp(16), dp(16), dp(16), dp(16))
             }
             card.addView(TextView(this).apply {
@@ -3585,6 +3696,24 @@ class MainActivity : Activity() {
                 v.translationY = 0f
             }
         }
+        val useBlurredBg = (target === drawerLayer || target === hubLayer) &&
+            BackgroundManager.hasCustomBackground(this)
+        if (useBlurredBg) {
+            if (overlayBgLayer.visibility != View.VISIBLE) {
+                overlayBgLayer.animate().cancel()
+                overlayBgLayer.alpha = 0f
+                overlayBgLayer.visibility = View.VISIBLE
+                overlayBgLayer.animate()
+                    .alpha(1f)
+                    .setDuration(130L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+        } else {
+            overlayBgLayer.animate().cancel()
+            overlayBgLayer.visibility = View.GONE
+            overlayBgLayer.alpha = 1f
+        }
         target.alpha = 0f
         target.translationX = fromOffsetX
         target.translationY = fromOffsetY
@@ -3655,6 +3784,7 @@ class MainActivity : Activity() {
         hideOverlayLayer(timelineView)
         hideOverlayLayer(insightsView)
         hideOverlayLayer(settingsLayer)
+        hideOverlayLayer(overlayBgLayer)
         keypadOverlay.dismiss(countAsAvoided = false)
         renderGlance()
         renderEssentials()
@@ -3796,6 +3926,8 @@ class MainActivity : Activity() {
         }
 
         // Built-In Niagara-Style Icon Styles (Zero External Downloads Needed!)
+        addBackgroundSettingsSection()
+
         addSectionTitle("ICON STYLE")
         settingsContent.addView(makeChipSelectorRow("icon_style", IconStyles.ALL, storage.iconStyle) { id ->
             storage.iconStyle = id
@@ -4262,6 +4394,334 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(8) }
         return tv
+    }
+
+    private fun applyCustomBackground() {
+        val hasBg = BackgroundManager.hasCustomBackground(this)
+        if (!hasBg) {
+            customBgImageView.visibility = View.GONE
+            customBgImageView.setImageDrawable(null)
+            overlayBgImageView.setImageDrawable(null)
+            overlayBgLayer.visibility = View.GONE
+            settingsBgPreviewImage?.visibility = View.GONE
+            settingsBgPreviewImage?.setImageDrawable(null)
+            return
+        }
+
+        val alpha = storage.bgOpacity / 100f
+        val blur = storage.bgBlur
+        val liquidGlass = storage.bgLiquidGlass
+        customBgImageView.visibility = View.VISIBLE
+        customBgImageView.alpha = alpha
+        overlayBgImageView.alpha = alpha
+        settingsBgPreviewImage?.visibility = View.VISIBLE
+        settingsBgPreviewImage?.alpha = alpha
+
+        val token = ++bgLoadToken
+        bgExecutor.execute {
+            val bundle = BackgroundManager.loadBundle(this, blur, liquidGlass)
+            mainHandler.post {
+                if (isDestroyed || isFinishing || token != bgLoadToken) return@post
+                val homeBmp = bundle.homeBitmap
+                if (homeBmp != null && !homeBmp.isRecycled) {
+                    customBgImageView.setImageBitmap(homeBmp)
+                    settingsBgPreviewImage?.setImageBitmap(homeBmp)
+                }
+                val overlayBmp = bundle.overlayBitmap
+                if (overlayBmp != null && !overlayBmp.isRecycled) {
+                    overlayBgImageView.setImageBitmap(overlayBmp)
+                }
+                val baseTheme = Themes.byId(storage.themeId)
+                val adapted = BackgroundManager.resolveTheme(baseTheme, storage.bgOpacity, bundle.samplePixels)
+                    .copy(liquidGlass = liquidGlass)
+                if (adapted != activeTheme) {
+                    activeTheme = adapted
+                    applyThemeToUI(reloadBackground = false)
+                    if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
+                }
+            }
+        }
+    }
+
+    private fun scheduleCustomBgBlurUpdate(immediate: Boolean = false) {
+        bgBlurRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable { applyCustomBackground() }
+        bgBlurRunnable = task
+        if (immediate) {
+            task.run()
+        } else {
+            mainHandler.postDelayed(task, 90L)
+        }
+    }
+
+    private fun launchBackgroundPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_IMPORT_BG)
+        }.onFailure { showToast("Image picker unavailable") }
+    }
+
+    private fun updateSettingsBgPreviewText(theme: LauncherTheme) {
+        val useShadow = !theme.isLight
+        val shadow = Color.argb(185, 0, 0, 0)
+        settingsBgPreviewClock?.apply {
+            setTextColor(theme.textPrimary)
+            if (useShadow) setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), shadow)
+            else setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        }
+        settingsBgPreviewLabel?.apply {
+            setTextColor(theme.textSecondary)
+            if (useShadow) setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), shadow)
+            else setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        }
+    }
+
+    private fun addBackgroundSettingsSection() {
+        settingsBgPreviewImage = null
+        settingsBgPreviewClock = null
+        settingsBgPreviewLabel = null
+        addSectionTitle("BACKGROUND")
+
+        val hasBg = BackgroundManager.hasCustomBackground(this)
+        val baseTheme = Themes.byId(storage.themeId)
+        val cardRadius = minOf(activeTheme.cornerRadiusDp, 12)
+
+        if (hasBg) {
+            // Live preview card over flat theme base (no pattern bleed)
+            val previewCard = FrameLayout(this).apply {
+                background = roundedDrawable(baseTheme.bg, activeTheme.border, cardRadius, 1)
+                clipToOutline = true
+            }
+            previewCard.addView(
+                View(this).apply { setBackgroundColor(baseTheme.bg) },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            val previewImg = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                alpha = storage.bgOpacity / 100f
+            }
+            settingsBgPreviewImage = previewImg
+            previewCard.addView(
+                previewImg,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            val sampleOverlay = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+            val previewClock = TextView(this).apply {
+                text = "12:45"
+                typeface = currentClockFont()
+                textSize = scaledClockSp(32f)
+                letterSpacing = activeTheme.clockLetterSpacing
+                gravity = Gravity.CENTER
+            }
+            val previewLabel = TextView(this).apply {
+                text = "ADAPTIVE HOME PREVIEW"
+                typeface = currentMonoFont()
+                textSize = 10f
+                letterSpacing = 0.14f
+                gravity = Gravity.CENTER
+            }
+            settingsBgPreviewClock = previewClock
+            settingsBgPreviewLabel = previewLabel
+            updateSettingsBgPreviewText(activeTheme)
+            val previewPill = TextView(this).apply {
+                text = if (storage.bgLiquidGlass) "Liquid Glass" else "Classic Blur"
+                typeface = currentMonoFont()
+                textSize = 10f
+                setTextColor(activeTheme.textPrimary)
+                background = themeCardDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp + 6, 20))
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+            }
+            sampleOverlay.addView(previewClock)
+            sampleOverlay.addView(previewLabel)
+            sampleOverlay.addView(
+                previewPill,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            )
+            previewCard.addView(
+                sampleOverlay,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            previewCard.addView(
+                View(this).apply {
+                    background = roundedDrawable(Color.TRANSPARENT, activeTheme.border, cardRadius, 1)
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            settingsContent.addView(
+                previewCard,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(124)).apply {
+                    bottomMargin = dp(8)
+                }
+            )
+
+            // Opacity slider (live preview + adaptive theme update on release)
+            settingsContent.addView(
+                makeSettingsSliderCard(
+                    label = "Opacity",
+                    max = 100,
+                    initialValue = storage.bgOpacity,
+                    formatValue = { "$it%" },
+                    onChanged = { value, finished ->
+                        storage.bgOpacity = value
+                        val a = value / 100f
+                        customBgImageView.alpha = a
+                        overlayBgImageView.alpha = a
+                        settingsBgPreviewImage?.alpha = a
+                        val liveTheme = BackgroundManager.resolveThemeFromCache(
+                            Themes.byId(storage.themeId),
+                            value
+                        ).copy(liquidGlass = storage.bgLiquidGlass)
+                        updateSettingsBgPreviewText(liveTheme)
+                        if (finished && liveTheme != activeTheme) {
+                            activeTheme = liveTheme
+                            applyThemeToUI(reloadBackground = false)
+                            if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
+                        }
+                    }
+                )
+            )
+
+            // Blur slider
+            settingsContent.addView(
+                makeSettingsSliderCard(
+                    label = "Blur",
+                    max = 25,
+                    initialValue = storage.bgBlur,
+                    formatValue = { if (it == 0) "Off" else "$it" },
+                    onChanged = { value, finished ->
+                        storage.bgBlur = value
+                        scheduleCustomBgBlurUpdate(immediate = finished)
+                    }
+                )
+            )
+
+            settingsContent.addView(
+                makeToggleRow("Liquid Glass style", storage.bgLiquidGlass) { checked ->
+                    storage.bgLiquidGlass = checked
+                    applyThemeToUI()
+                    renderSettingsScreen()
+                }
+            )
+
+            settingsContent.addView(makeSettingsActionRow("Change Background Image") {
+                launchBackgroundPicker()
+            })
+            settingsContent.addView(makeSettingsActionRow("Remove Background") {
+                bgBlurRunnable?.let { mainHandler.removeCallbacks(it) }
+                bgLoadToken++
+                BackgroundManager.clearBackground(this)
+                activeTheme = Themes.byId(storage.themeId)
+                iconCache.invalidate()
+                applyThemeToUI()
+                renderSettingsScreen()
+                showToast("Background removed")
+            })
+
+            applyCustomBackground()
+        } else {
+            settingsContent.addView(makeSettingsActionRow("Choose Background Image") {
+                launchBackgroundPicker()
+            })
+            settingsContent.addView(
+                makeToggleRow("Liquid Glass style", storage.bgLiquidGlass) { checked ->
+                    storage.bgLiquidGlass = checked
+                    applyThemeToUI()
+                    renderSettingsScreen()
+                }
+            )
+        }
+    }
+
+    private fun makeSettingsSliderCard(
+        label: String,
+        max: Int,
+        initialValue: Int,
+        formatValue: (Int) -> String,
+        onChanged: (value: Int, finished: Boolean) -> Unit
+    ): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = themeCardDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
+            setPadding(dp(14), dp(12), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(4))
+        }
+        header.addView(TextView(this).apply {
+            text = label
+            textSize = 14f
+            typeface = currentUiFont()
+            setTextColor(activeTheme.textPrimary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val valueText = TextView(this).apply {
+            text = formatValue(initialValue)
+            textSize = 12f
+            typeface = currentMonoBoldFont()
+            setTextColor(activeTheme.accent)
+        }
+        header.addView(valueText)
+        card.addView(header)
+
+        val seekBar = SeekBar(this).apply {
+            this.max = max
+            progress = initialValue.coerceIn(0, max)
+            thumbTintList = ColorStateList.valueOf(activeTheme.accent)
+            progressTintList = ColorStateList.valueOf(activeTheme.accent)
+            progressBackgroundTintList = ColorStateList.valueOf(activeTheme.border)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    valueText.text = formatValue(value)
+                    onChanged(value, false)
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val v = sb?.progress ?: return
+                    valueText.text = formatValue(v)
+                    onChanged(v, true)
+                }
+            })
+        }
+        card.addView(
+            seekBar,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        return card
     }
 
     private fun addSectionTitle(title: String) {

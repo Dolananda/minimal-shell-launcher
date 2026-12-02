@@ -6,7 +6,10 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -104,7 +107,8 @@ data class LauncherTheme(
     val clockFontKey: String,
     val uiFontKey: String,
     val clockLetterSpacing: Float,
-    val backdropStyle: BackdropStyle
+    val backdropStyle: BackdropStyle,
+    val liquidGlass: Boolean = false
 )
 
 object Themes {
@@ -344,6 +348,18 @@ fun Context.themeCardDrawable(
     selected: Boolean = false,
     strokeDp: Int = if (selected) 2 else 1
 ): StateListDrawable {
+    if (theme.liquidGlass) {
+        return StateListDrawable().apply {
+            addState(
+                intArrayOf(android.R.attr.state_pressed),
+                liquidGlassDrawable(theme, radiusDp = radiusDp, selected = selected, pressed = true)
+            )
+            addState(
+                intArrayOf(),
+                liquidGlassDrawable(theme, radiusDp = radiusDp, selected = selected, pressed = false)
+            )
+        }
+    }
     val pressedFill = blendColors(theme.surface, theme.accent, if (theme.isLight) 0.14f else 0.18f)
     val normalStroke = if (selected) theme.accent else theme.border
     return pressableDrawable(
@@ -488,3 +504,240 @@ fun Context.themeBackdropDrawable(theme: LauncherTheme): Drawable = object : Dra
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.OPAQUE
 }
+
+
+fun Context.liquidGlassDrawable(
+    theme: LauncherTheme,
+    radiusDp: Int = minOf(theme.cornerRadiusDp, 14),
+    selected: Boolean = false,
+    pressed: Boolean = false
+): Drawable = object : Drawable() {
+    private val rPx = dp(radiusDp).toFloat()
+    private val strokePx = if (selected) dp(2).coerceAtLeast(2).toFloat() else maxOf(1.5f, dp(1).toFloat())
+    private val rect = RectF()
+    private val innerRect = RectF()
+    private val clipPath = Path()
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokePx
+    }
+    private val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f
+    }
+
+    private fun rebuildShaders(w: Float, h: Float) {
+        if (w <= 0f || h <= 0f) return
+        val isLight = theme.isLight
+
+        val baseTint = if (pressed) {
+            blendColors(theme.surface, theme.accent, if (isLight) 0.14f else 0.20f)
+        } else {
+            theme.surface
+        }
+
+        val topFill = if (isLight) {
+            Color.argb(if (pressed) 168 else 132, 255, 255, 255)
+        } else {
+            val lift = blendColors(baseTint, Color.WHITE, 0.08f)
+            Color.argb(if (pressed) 128 else 86, Color.red(lift), Color.green(lift), Color.blue(lift))
+        }
+        val botFill = if (isLight) {
+            Color.argb(if (pressed) 152 else 112, Color.red(baseTint), Color.green(baseTint), Color.blue(baseTint))
+        } else {
+            Color.argb(if (pressed) 144 else 110, Color.red(baseTint), Color.green(baseTint), Color.blue(baseTint))
+        }
+        fillPaint.shader = LinearGradient(0f, 0f, 0f, h, topFill, botFill, Shader.TileMode.CLAMP)
+
+        val sheenTop = if (isLight) Color.argb(74, 255, 255, 255) else Color.argb(32, 255, 255, 255)
+        val sheenMid = if (isLight) Color.argb(14, 255, 255, 255) else Color.argb(6, 255, 255, 255)
+        sheenPaint.shader = LinearGradient(
+            0f, 0f, 0f, h * 0.48f,
+            intArrayOf(sheenTop, sheenMid, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.50f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        val rimStart = when {
+            selected -> theme.accent
+            isLight -> Color.argb(190, 255, 255, 255)
+            else -> Color.argb(118, 255, 255, 255)
+        }
+        val rimMid = when {
+            selected -> Color.argb(95, Color.red(theme.accent), Color.green(theme.accent), Color.blue(theme.accent))
+            isLight -> Color.argb(42, 145, 155, 170)
+            else -> Color.argb(20, 255, 255, 255)
+        }
+        val rimEnd = when {
+            selected -> theme.accent
+            isLight -> Color.argb(135, 255, 255, 255)
+            else -> Color.argb(66, 255, 255, 255)
+        }
+        rimPaint.shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(rimStart, rimMid, rimEnd),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        innerRimPaint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            if (isLight) Color.argb(68, 255, 255, 255) else Color.argb(26, 255, 255, 255),
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    override fun onBoundsChange(bounds: Rect) {
+        super.onBoundsChange(bounds)
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        val half = strokePx / 2f
+        rect.set(bounds.left + half, bounds.top + half, bounds.right - half, bounds.bottom - half)
+        val inset = strokePx + 1f
+        innerRect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
+        clipPath.reset()
+        val clampedR = minOf(rPx, minOf(w, h) / 2f)
+        clipPath.addRoundRect(rect, clampedR, clampedR, Path.Direction.CW)
+        rebuildShaders(w, h)
+    }
+
+    override fun draw(canvas: Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        val clampedR = minOf(rPx, minOf(w, h) / 2f)
+
+        canvas.drawRoundRect(rect, clampedR, clampedR, fillPaint)
+
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.48f, sheenPaint)
+        canvas.restoreToCount(save)
+
+        if (innerRect.width() > 4f && innerRect.height() > 4f) {
+            val innerR = (clampedR - strokePx).coerceAtLeast(0f)
+            canvas.drawRoundRect(innerRect, innerR, innerR, innerRimPaint)
+        }
+        canvas.drawRoundRect(rect, clampedR, clampedR, rimPaint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        fillPaint.alpha = alpha
+        sheenPaint.alpha = alpha
+        rimPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        fillPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+fun Context.liquidGlassSheetDrawable(
+    theme: LauncherTheme,
+    topRadiusDp: Int = minOf(theme.cornerRadiusDp + 6, 22)
+): Drawable = object : Drawable() {
+    private val rPx = dp(topRadiusDp).toFloat()
+    private val strokePx = maxOf(1.5f, dp(1).toFloat())
+    private val rect = RectF()
+    private val clipPath = Path()
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokePx
+    }
+
+    override fun onBoundsChange(bounds: Rect) {
+        super.onBoundsChange(bounds)
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        val half = strokePx / 2f
+        rect.set(bounds.left + half, bounds.top + half, bounds.right - half, bounds.bottom + strokePx)
+        val clampedR = minOf(rPx, w / 2f)
+        clipPath.reset()
+        clipPath.addRoundRect(
+            rect,
+            floatArrayOf(clampedR, clampedR, clampedR, clampedR, 0f, 0f, 0f, 0f),
+            Path.Direction.CW
+        )
+
+        val isLight = theme.isLight
+        val topFill = if (isLight) {
+            Color.argb(218, 250, 251, 253)
+        } else {
+            val lift = blendColors(theme.bgSecondary, Color.WHITE, 0.08f)
+            Color.argb(212, Color.red(lift), Color.green(lift), Color.blue(lift))
+        }
+        val botFill = if (isLight) {
+            Color.argb(232, Color.red(theme.bg), Color.green(theme.bg), Color.blue(theme.bg))
+        } else {
+            Color.argb(230, Color.red(theme.bg), Color.green(theme.bg), Color.blue(theme.bg))
+        }
+        fillPaint.shader = LinearGradient(0f, 0f, 0f, h, topFill, botFill, Shader.TileMode.CLAMP)
+
+        sheenPaint.shader = LinearGradient(
+            0f, 0f, 0f, dp(42).toFloat(),
+            if (isLight) Color.argb(72, 255, 255, 255) else Color.argb(30, 255, 255, 255),
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+
+        rimPaint.shader = LinearGradient(
+            0f, 0f, w, h * 0.4f,
+            intArrayOf(
+                if (isLight) Color.argb(195, 255, 255, 255) else Color.argb(115, 255, 255, 255),
+                if (isLight) Color.argb(65, 160, 170, 185) else Color.argb(32, 255, 255, 255),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (bounds.width() <= 0 || bounds.height() <= 0) return
+        canvas.drawPath(clipPath, fillPaint)
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + dp(42).toFloat(), sheenPaint)
+        canvas.restoreToCount(save)
+        canvas.drawPath(clipPath, rimPaint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        fillPaint.alpha = alpha
+        sheenPaint.alpha = alpha
+        rimPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        fillPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+fun liquidGlassBackdropScrim(isLight: Boolean): GradientDrawable = GradientDrawable(
+    GradientDrawable.Orientation.TOP_BOTTOM,
+    if (isLight) {
+        intArrayOf(
+            Color.argb(88, 255, 255, 255),
+            Color.argb(62, 240, 244, 250),
+            Color.argb(78, 232, 238, 246)
+        )
+    } else {
+        intArrayOf(
+            Color.argb(24, 255, 255, 255),
+            Color.argb(68, 10, 14, 20),
+            Color.argb(96, 6, 8, 14)
+        )
+    }
+)

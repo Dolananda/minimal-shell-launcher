@@ -279,12 +279,16 @@ class ThemedSheetOverlay(context: Context) : FrameLayout(context) {
         sheetCard.removeAllViews()
 
         val topRadius = minOf(theme.cornerRadiusDp, 20)
-        sheetCard.background = context.sheetBackgroundDrawable(
+        sheetCard.background = if (theme.liquidGlass) {
+            context.liquidGlassSheetDrawable(theme, topRadiusDp = minOf(theme.cornerRadiusDp + 6, 22))
+        } else {
+            context.sheetBackgroundDrawable(
             fillColor = theme.bg,
             strokeColor = theme.border,
             topRadiusDp = topRadius,
             strokeDp = 1
         )
+        }
         applySheetPadding()
 
         // Subtle drag handle pill at top center

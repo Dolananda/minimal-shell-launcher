@@ -75,9 +75,15 @@ class EssentialsGridView(context: Context) : FrameLayout(context) {
         onAppLongClick = onLongClick
         onOrderChanged = onReordered
 
+        val hasCustomBg = BackgroundManager.hasCustomBackground(context)
         val sig = buildString {
             append(cols).append('|')
             append(theme.id).append('|')
+            append(theme.isLight).append('|')
+            append(theme.textPrimary).append('|')
+            append(theme.iconFg).append('|')
+            append(theme.accent).append('|')
+            append(hasCustomBg).append('|')
             append(rearrangeMode).append('|')
             append(builtInStyle).append('|')
             append(iconShape).append('|')
@@ -195,6 +201,14 @@ class EssentialsGridView(context: Context) : FrameLayout(context) {
                 textSize = labelTextSizeSp
                 typeface = uiFont
                 setTextColor(theme.textPrimary)
+                if (hasCustomBg && !theme.isLight) {
+                    setShadowLayer(
+                        context.dp(3).toFloat(),
+                        0f,
+                        context.dp(1).toFloat(),
+                        Color.argb(190, 0, 0, 0)
+                    )
+                }
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END

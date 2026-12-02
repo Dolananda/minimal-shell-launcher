@@ -70,6 +70,18 @@ class Storage(context: Context) {
         get() = prefs.getString("ext_icon_frame", IconFrameModes.FRAMELESS) ?: IconFrameModes.FRAMELESS
         set(value) = prefs.edit().putString("ext_icon_frame", value).apply()
 
+    var bgOpacity: Int
+        get() = prefs.getInt("bg_opacity", 45).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt("bg_opacity", value.coerceIn(0, 100)).apply()
+
+    var bgBlur: Int
+        get() = prefs.getInt("bg_blur", 0).coerceIn(0, 25)
+        set(value) = prefs.edit().putInt("bg_blur", value.coerceIn(0, 25)).apply()
+
+    var bgLiquidGlass: Boolean
+        get() = prefs.getBoolean("bg_liquid_glass", false)
+        set(value) = prefs.edit().putBoolean("bg_liquid_glass", value).apply()
+
     var clock24h: Boolean
         get() = prefs.getBoolean("clock_24h", true)
         set(value) = prefs.edit().putBoolean("clock_24h", value).apply()
@@ -425,12 +437,15 @@ class Storage(context: Context) {
 
     fun exportBackupJson(): String {
         val root = JSONObject().apply {
-            put("version", 4)
+            put("version", 5)
             put("theme_id", themeId)
             put("font_override", fontOverride)
             put("icon_style", iconStyle)
             put("icon_shape", iconShape)
             put("ext_icon_frame", externalIconFrame)
+            put("bg_opacity", bgOpacity)
+            put("bg_blur", bgBlur)
+            put("bg_liquid_glass", bgLiquidGlass)
             put("clock_24h", clock24h)
             put("hide_status_bar", hideStatusBar)
             put("double_tap_command", doubleTapCommandEnabled)
@@ -460,6 +475,9 @@ class Storage(context: Context) {
         if (obj.has("icon_style")) editor.putString("icon_style", obj.getString("icon_style"))
         if (obj.has("icon_shape")) editor.putString("icon_shape", obj.getString("icon_shape"))
         if (obj.has("ext_icon_frame")) editor.putString("ext_icon_frame", obj.getString("ext_icon_frame"))
+        if (obj.has("bg_opacity")) editor.putInt("bg_opacity", obj.getInt("bg_opacity").coerceIn(0, 100))
+        if (obj.has("bg_blur")) editor.putInt("bg_blur", obj.getInt("bg_blur").coerceIn(0, 25))
+        if (obj.has("bg_liquid_glass")) editor.putBoolean("bg_liquid_glass", obj.getBoolean("bg_liquid_glass"))
         if (obj.has("clock_24h")) editor.putBoolean("clock_24h", obj.getBoolean("clock_24h"))
         if (obj.has("hide_status_bar")) editor.putBoolean("hide_status_bar", obj.getBoolean("hide_status_bar"))
         if (obj.has("double_tap_command")) editor.putBoolean("double_tap_command", obj.getBoolean("double_tap_command"))

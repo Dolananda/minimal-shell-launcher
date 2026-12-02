@@ -21,3 +21,7 @@ app/src/main/res/drawable/ic_px_*.xml
 app/src/main/res/drawable/ic_lu_*.xml
 app/src/main/assets/fonts/*.ttf
 app/src/main/assets/bundled_arcticons_map.json
+
+local.properties
+*.jks
+*.keystore

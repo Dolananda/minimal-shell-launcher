@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 10
-        versionName = System.getenv("RELEASE_VERSION")?.takeIf { it.isNotBlank() } ?: "1.2.0"
+        versionName = System.getenv("RELEASE_VERSION")?.takeIf { it.isNotBlank() } ?: "1.6.4-dev"
     }
 
     signingConfigs {
@@ -28,6 +28,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-dev"
+        }
+
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -35,10 +40,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            signingConfig = when {
+                !ksPath.isNullOrBlank() -> signingConfigs.getByName("release")
+                System.getenv("CI") == "true" -> error("KEYSTORE_PATH is required for CI release builds")
+                else -> signingConfigs.getByName("debug")
             }
         }
     }

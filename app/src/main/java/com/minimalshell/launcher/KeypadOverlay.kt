@@ -115,23 +115,32 @@ class KeypadOverlay(context: Context) : FrameLayout(context) {
     private fun applyTheme(theme: LauncherTheme, fontOverride: String) {
         val cardRadius = minOf(theme.cornerRadiusDp, 16)
         val keyRadius = minOf(theme.tileRadiusDp, 12)
-        card.background = context.roundedDrawable(
-            fillColor = theme.bg,
-            strokeColor = theme.border,
-            radiusDp = cardRadius,
-            strokeDp = 1
-        )
+        setBackgroundColor(if (theme.liquidGlass) Color.argb(192, 0, 0, 0) else Color.argb(235, 0, 0, 0))
+        card.background = if (theme.liquidGlass) {
+            context.liquidGlassDrawable(theme, radiusDp = cardRadius)
+        } else {
+            context.roundedDrawable(
+                fillColor = theme.bg,
+                strokeColor = theme.border,
+                radiusDp = cardRadius,
+                strokeDp = 1
+            )
+        }
         titleView.setTextColor(theme.accent)
         titleView.typeface = theme.monoBoldTypeface(context)
         appView.setTextColor(theme.textPrimary)
         appView.typeface = theme.uiTypeface(context, fontOverride)
         codeDisplay.setTextColor(theme.textPrimary)
-        codeDisplay.background = context.roundedDrawable(
-            fillColor = theme.surface,
-            strokeColor = theme.border,
-            radiusDp = keyRadius,
-            strokeDp = 1
-        )
+        codeDisplay.background = if (theme.liquidGlass) {
+            context.liquidGlassDrawable(theme, radiusDp = keyRadius)
+        } else {
+            context.roundedDrawable(
+                fillColor = theme.surface,
+                strokeColor = theme.border,
+                radiusDp = keyRadius,
+                strokeDp = 1
+            )
+        }
         inputDots.setTextColor(theme.accent)
         cancelHint.setTextColor(theme.textSecondary)
         cancelHint.typeface = theme.uiTypeface(context, fontOverride)

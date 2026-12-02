@@ -64,6 +64,18 @@ object IconShapes {
     }
 }
 
+object BgContrastModes {
+    const val AUTO = "auto"
+    const val LIGHT_TEXT = "light_text"
+    const val DARK_TEXT = "dark_text"
+
+    val ALL = listOf(
+        AUTO to "Auto",
+        LIGHT_TEXT to "Light Text",
+        DARK_TEXT to "Dark Text"
+    )
+}
+
 object FontOverrides {
     const val THEME = "theme"
     const val OUTFIT = "outfit"
@@ -628,6 +640,7 @@ fun Context.liquidGlassDrawable(
         fillPaint.alpha = alpha
         sheenPaint.alpha = alpha
         rimPaint.alpha = alpha
+        innerRimPaint.alpha = alpha
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {

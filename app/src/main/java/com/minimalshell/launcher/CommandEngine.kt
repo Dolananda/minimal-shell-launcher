@@ -28,6 +28,10 @@ sealed class CommandAction {
     object OpenCalendar : CommandAction()
     object OpenInsights : CommandAction()
     object OpenSettings : CommandAction()
+    object ToggleLiquidGlass : CommandAction()
+    object PickBackground : CommandAction()
+    data class SetBgBlur(val level: Int) : CommandAction()
+    data class SetBgOpacity(val percent: Int) : CommandAction()
     data class IncompleteCommand(val hint: String) : CommandAction()
     data class SearchApp(val query: String) : CommandAction()
 }
@@ -37,7 +41,7 @@ object CommandEngine {
     private val keywordPrefixes = listOf(
         "todo", "note", "timer", "alarm", "call", "msg", "wa",
         "map", "maps", "web", "focus", "pomo", "torch", "flash",
-        "wifi", "bt", "bluetooth", "dnd", "sound", "hub", "insights", "stats", "timeline", "schedule"
+        "wifi", "bt", "bluetooth", "dnd", "sound", "hub", "insights", "stats", "timeline", "schedule", "glass", "bg", "wallpaper", "blur", "opacity"
     )
 
     fun isCommandKeywordPrefix(query: String): Boolean {
@@ -64,10 +68,32 @@ object CommandEngine {
             "dnd", "sound", "/dnd" -> return CommandAction.OpenQuickSetting(QuickSettingTarget.SOUND)
             "pomo", "focus" -> return CommandAction.StartFocus(25)
             "focus stop", "focus off", "pomo stop" -> return CommandAction.StopFocus
+            "glass", "/glass" -> return CommandAction.ToggleLiquidGlass
+            "bg", "/bg", "wallpaper", "/wallpaper" -> return CommandAction.PickBackground
         }
 
         if (input.startsWith("/")) {
-            return CommandAction.IncompleteCommand("Cmd    →  /cal · /hub · /insights · /settings · /torch · /wifi · /bt")
+            return CommandAction.IncompleteCommand("Cmd    →  /cal · /hub · /insights · /settings · /glass · /bg · /torch")
+        }
+
+        if (lowerLeading.startsWith("blur ")) {
+            val rest = lowerLeading.substring(5).trim()
+            val lvl = rest.toIntOrNull()
+            return if (lvl != null && lvl in 0..25) {
+                CommandAction.SetBgBlur(lvl)
+            } else {
+                CommandAction.IncompleteCommand("Blur   →  e.g. blur 12 (0–25)")
+            }
+        }
+
+        if (lowerLeading.startsWith("opacity ")) {
+            val rest = lowerLeading.substring(8).trim().removeSuffix("%").trim()
+            val pct = rest.toIntOrNull()
+            return if (pct != null && pct in 0..100) {
+                CommandAction.SetBgOpacity(pct)
+            } else {
+                CommandAction.IncompleteCommand("Opacity →  e.g. opacity 80 (0–100%)")
+            }
         }
 
         if (lowerLeading.startsWith("focus ")) {
@@ -235,6 +261,10 @@ object CommandEngine {
             is CommandAction.OpenCalendar -> "Plan   →  Open Timeline Calendar"
             is CommandAction.OpenInsights -> "Stats  →  Open Screen Time Insights"
             is CommandAction.OpenSettings -> "System →  Open Settings"
+            is CommandAction.ToggleLiquidGlass -> "Visual →  Toggle Liquid Glass style"
+            is CommandAction.PickBackground -> "Visual →  Choose custom background image"
+            is CommandAction.SetBgBlur -> "Visual →  Set background blur to ${if (action.level == 0) "Off" else action.level}"
+            is CommandAction.SetBgOpacity -> "Visual →  Set background opacity to ${action.percent}%"
             is CommandAction.IncompleteCommand -> action.hint
             is CommandAction.SearchApp -> null
         }
@@ -243,15 +273,16 @@ object CommandEngine {
     private fun parseTimer(rest: String): CommandAction.SetTimer? {
         val regex = Regex("^(\\d+)\\s*([smhSMH]?)\\s*(.*)$")
         val match = regex.find(rest) ?: return null
-        val amount = match.groupValues[1].toIntOrNull() ?: return null
-        if (amount <= 0) return null
+        val amount = match.groupValues[1].toLongOrNull() ?: return null
+        if (amount <= 0L) return null
         val unit = match.groupValues[2].lowercase(Locale.US)
         val label = match.groupValues[3].trim()
-        val seconds = when (unit) {
-            "s" -> amount
-            "h" -> amount * 3600
-            else -> amount * 60
+        val mult = when (unit) {
+            "s" -> 1L
+            "h" -> 3600L
+            else -> 60L
         }
+        val seconds = (amount.coerceAtMost(86_400L) * mult).coerceAtMost(86_400L).toInt()
         return CommandAction.SetTimer(seconds, label)
     }
 
@@ -282,12 +313,13 @@ object CommandEngine {
     }
 
     private fun evaluateMath(expr: String): String? {
+        if (expr.length > 256) return null
         return try {
             val result = MathParser(expr).parse()
-            if (result.isNaN() || result.isInfinite()) null
+            if (result.isNaN() || result.isInfinite() || kotlin.math.abs(result) > 1e15) null
             else if (result == floor(result)) result.toLong().toString()
             else String.format(Locale.US, "%.4f", result).trimEnd('0').trimEnd('.')
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -295,6 +327,7 @@ object CommandEngine {
     private class MathParser(private val s: String) {
         private var pos = -1
         private var ch = 0
+        private var depth = 0
 
         fun parse(): Double {
             nextChar()
@@ -339,20 +372,25 @@ object CommandEngine {
         }
 
         private fun parseFactor(): Double {
-            if (eat('+'.code)) return parseFactor()
-            if (eat('-'.code)) return -parseFactor()
-            val startPos = pos
-            val x: Double
-            if (eat('('.code)) {
-                x = parseExpression()
-                if (!eat(')'.code)) throw IllegalArgumentException("Missing )")
-            } else if ((ch in '0'.code..'9'.code) || ch == '.'.code) {
-                while ((ch in '0'.code..'9'.code) || ch == '.'.code) nextChar()
-                x = s.substring(startPos, pos).toDouble()
-            } else {
-                throw IllegalArgumentException("Unexpected")
+            if (++depth > 64) throw IllegalArgumentException("Expression too deep")
+            try {
+                if (eat('+'.code)) return parseFactor()
+                if (eat('-'.code)) return -parseFactor()
+                val startPos = pos
+                val x: Double
+                if (eat('('.code)) {
+                    x = parseExpression()
+                    if (!eat(')'.code)) throw IllegalArgumentException("Missing )")
+                } else if ((ch in '0'.code..'9'.code) || ch == '.'.code) {
+                    while ((ch in '0'.code..'9'.code) || ch == '.'.code) nextChar()
+                    x = s.substring(startPos, pos).toDouble()
+                } else {
+                    throw IllegalArgumentException("Unexpected")
+                }
+                return x
+            } finally {
+                depth--
             }
-            return x
         }
     }
 }

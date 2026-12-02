@@ -111,12 +111,16 @@ class ThemedToastOverlay(context: Context) : FrameLayout(context) {
         pill.animate().cancel()
 
         val radius = minOf(theme.cornerRadiusDp, 14)
-        pill.background = context.roundedDrawable(
-            fillColor = theme.surface,
-            strokeColor = theme.accent,
-            radiusDp = radius,
-            strokeDp = 1
-        )
+        pill.background = if (theme.liquidGlass) {
+            context.liquidGlassDrawable(theme, radiusDp = radius, selected = true)
+        } else {
+            context.roundedDrawable(
+                fillColor = theme.surface,
+                strokeColor = theme.accent,
+                radiusDp = radius,
+                strokeDp = 1
+            )
+        }
 
         if (iconBitmap != null) {
             dotView.visibility = View.GONE

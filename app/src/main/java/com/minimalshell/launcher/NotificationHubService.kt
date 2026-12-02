@@ -9,7 +9,6 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 
 data class NotificationEntry(
     val key: String,
@@ -127,8 +126,7 @@ class NotificationHubService : NotificationListenerService() {
             .sortedByDescending { it.postTime }
 
         trackedTimestamps.keys.retainAll(activeKeys)
-        snapshot.clear()
-        snapshot.addAll(list)
+        snapshot = list
         onChanged?.invoke()
     }
 
@@ -145,18 +143,23 @@ class NotificationHubService : NotificationListenerService() {
         @Volatile
         private var lastComponentBounceMs: Long = 0L
 
-        private val snapshot = CopyOnWriteArrayList<NotificationEntry>()
+        @Volatile
+        private var snapshot: List<NotificationEntry> = emptyList()
 
         @Volatile
         var onChanged: (() -> Unit)? = null
 
-        fun getEntries(mutedPackages: Set<String> = emptySet()): List<NotificationEntry> =
-            if (mutedPackages.isEmpty()) snapshot.toList()
-            else snapshot.filterNot { it.packageName in mutedPackages }
+        fun getEntries(mutedPackages: Set<String> = emptySet()): List<NotificationEntry> {
+            val cur = snapshot
+            return if (mutedPackages.isEmpty()) cur
+            else cur.filterNot { it.packageName in mutedPackages }
+        }
 
-        fun count(mutedPackages: Set<String> = emptySet()): Int =
-            if (mutedPackages.isEmpty()) snapshot.size
-            else snapshot.count { it.packageName !in mutedPackages }
+        fun count(mutedPackages: Set<String> = emptySet()): Int {
+            val cur = snapshot
+            return if (mutedPackages.isEmpty()) cur.size
+            else cur.count { it.packageName !in mutedPackages }
+        }
 
         fun dismiss(key: String) {
             runCatching { instance?.cancelNotification(key) }
@@ -208,8 +211,10 @@ class NotificationHubService : NotificationListenerService() {
         fun isPermissionGranted(context: Context): Boolean {
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
                 ?: return false
-            val cn = ComponentName(context, NotificationHubService::class.java).flattenToString()
-            return flat.split(":").any { it.equals(cn, ignoreCase = true) }
+            val target = ComponentName(context, NotificationHubService::class.java)
+            return flat.split(":").any { raw ->
+                ComponentName.unflattenFromString(raw.trim()) == target
+            }
         }
     }
 }

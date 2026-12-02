@@ -400,6 +400,7 @@ object InsightsEngine {
         val events = runCatching { usm.queryEvents(start, end) }.getOrNull() ?: return
         val ev = UsageEvents.Event()
         val activeStarts = mutableMapOf<String, Long>()
+        val cal = Calendar.getInstance()
         var lastInteractiveTs = 0L
 
         while (events.hasNextEvent()) {
@@ -412,7 +413,7 @@ object InsightsEngine {
                     (type == UsageEvents.Event.SCREEN_INTERACTIVE && ts - lastInteractiveTs > 5_000L)
                 ) {
                     if (type == UsageEvents.Event.KEYGUARD_HIDDEN || ts - lastInteractiveTs > 15_000L) {
-                        val h = hourOf(ts)
+                        val h = hourOf(cal, ts)
                         hourlyPickups[h]++
                         lastInteractiveTs = ts
                     }
@@ -432,7 +433,7 @@ object InsightsEngine {
                     val dur = (ts - s).coerceIn(0L, 4 * 3_600_000L)
                     if (dur > 0L) {
                         perPkg[pkg] = (perPkg[pkg] ?: 0L) + dur
-                        distributeToHours(s, ts, hourlyScreen)
+                        distributeToHours(cal, s, s + dur, hourlyScreen)
                     }
                 }
             }
@@ -442,24 +443,28 @@ object InsightsEngine {
             val dur = (end - s).coerceIn(0L, 2 * 3_600_000L)
             if (dur > 0L) {
                 perPkg[pkg] = (perPkg[pkg] ?: 0L) + dur
-                distributeToHours(s, s + dur, hourlyScreen)
+                distributeToHours(cal, s, s + dur, hourlyScreen)
             }
         }
     }
 
-    private fun distributeToHours(start: Long, end: Long, buckets: LongArray) {
+    private fun distributeToHours(cal: Calendar, start: Long, end: Long, buckets: LongArray) {
         var cur = start
         while (cur < end) {
-            val h = hourOf(cur)
-            val nextHourBoundary = ((cur / 3_600_000L) + 1L) * 3_600_000L
+            cal.timeInMillis = cur
+            val h = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            cal.add(Calendar.HOUR_OF_DAY, 1)
+            val nextHourBoundary = maxOf(cal.timeInMillis, cur + 1L)
             val segEnd = minOf(end, nextHourBoundary)
             buckets[h] += (segEnd - cur)
             cur = segEnd
         }
     }
 
-    private fun hourOf(ts: Long): Int {
-        val cal = Calendar.getInstance()
+    private fun hourOf(cal: Calendar, ts: Long): Int {
         cal.timeInMillis = ts
         return cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
     }

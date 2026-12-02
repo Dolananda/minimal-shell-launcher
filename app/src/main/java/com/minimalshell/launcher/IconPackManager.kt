@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -355,21 +357,43 @@ class IconPackManager(private val context: Context) {
             }
 
             val raw = Bitmap.createBitmap(drawSize, drawSize, Bitmap.Config.ARGB_8888)
-            val rawCanvas = Canvas(raw)
-            if (drawable is AdaptiveIconDrawable && glyphDrawable !== drawable) {
-                // Compensate for the 18% adaptive safe-zone padding so the glyph fills crisply
-                val expand = (-drawSize * 0.22f).toInt()
-                glyphDrawable.setBounds(expand, expand, drawSize - expand, drawSize - expand)
-            } else {
-                glyphDrawable.setBounds(0, 0, drawSize, drawSize)
-            }
-            glyphDrawable.draw(rawCanvas)
+            try {
+                val rawCanvas = Canvas(raw)
+                if (drawable is AdaptiveIconDrawable && glyphDrawable !== drawable) {
+                    // Compensate for the 18% adaptive safe-zone padding so the glyph fills crisply
+                    val expand = (-drawSize * 0.22f).toInt()
+                    glyphDrawable.setBounds(expand, expand, drawSize - expand, drawSize - expand)
+                } else {
+                    glyphDrawable.setBounds(0, 0, drawSize, drawSize)
+                }
+                runCatching { glyphDrawable.draw(rawCanvas) }
 
-            val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                colorFilter = PorterDuffColorFilter(theme.iconFg, PorterDuff.Mode.SRC_IN)
+                if (!framed &&
+                    !theme.isLight &&
+                    sizePx >= context.dp(40) &&
+                    BackgroundManager.hasCustomBackground(context)
+                ) {
+                    val blurR = context.dp(2).toFloat().coerceAtLeast(2f)
+                    val dy = context.dp(1).toFloat().coerceAtLeast(1f)
+                    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        color = Color.argb(150, 0, 0, 0)
+                        maskFilter = BlurMaskFilter(blurR, BlurMaskFilter.Blur.NORMAL)
+                    }
+                    val alphaMask = raw.extractAlpha()
+                    try {
+                        outCanvas.drawBitmap(alphaMask, innerPad.toFloat(), innerPad.toFloat() + dy, shadowPaint)
+                    } finally {
+                        alphaMask.recycle()
+                    }
+                }
+
+                val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = PorterDuffColorFilter(theme.iconFg, PorterDuff.Mode.SRC_IN)
+                }
+                outCanvas.drawBitmap(raw, innerPad.toFloat(), innerPad.toFloat(), tintPaint)
+            } finally {
+                raw.recycle()
             }
-            outCanvas.drawBitmap(raw, innerPad.toFloat(), innerPad.toFloat(), tintPaint)
-            raw.recycle()
         } else {
             outCanvas.save()
             val clipRect = RectF(

@@ -2,6 +2,7 @@ package com.minimalshell.launcher
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -272,20 +273,42 @@ class BundledIconEngine(private val context: Context) {
 
         val drawSize = (sizePx - innerPad * 2).coerceAtLeast(14)
         val raw = Bitmap.createBitmap(drawSize, drawSize, Bitmap.Config.ARGB_8888)
-        val rawCanvas = Canvas(raw)
-        drawable.setBounds(0, 0, drawSize, drawSize)
-        drawable.draw(rawCanvas)
+        try {
+            val rawCanvas = Canvas(raw)
+            drawable.setBounds(0, 0, drawSize, drawSize)
+            drawable.draw(rawCanvas)
 
-        val paintFlags = if (iconStyle == BuiltInIconStyle.PIXEL_24) {
-            0
-        } else {
-            Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG
+            if (iconStyle == BuiltInIconStyle.ARCTICONS_LINE &&
+                !theme.isLight &&
+                sizePx >= context.dp(40) &&
+                BackgroundManager.hasCustomBackground(context)
+            ) {
+                val blurR = context.dp(2).toFloat().coerceAtLeast(2f)
+                val dy = context.dp(1).toFloat().coerceAtLeast(1f)
+                val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    color = Color.argb(150, 0, 0, 0)
+                    maskFilter = BlurMaskFilter(blurR, BlurMaskFilter.Blur.NORMAL)
+                }
+                val alphaMask = raw.extractAlpha()
+                try {
+                    canvas.drawBitmap(alphaMask, innerPad.toFloat(), innerPad.toFloat() + dy, shadowPaint)
+                } finally {
+                    alphaMask.recycle()
+                }
+            }
+
+            val paintFlags = if (iconStyle == BuiltInIconStyle.PIXEL_24) {
+                0
+            } else {
+                Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG
+            }
+            val tintPaint = Paint(paintFlags).apply {
+                colorFilter = PorterDuffColorFilter(glyphColor, PorterDuff.Mode.SRC_IN)
+            }
+            canvas.drawBitmap(raw, innerPad.toFloat(), innerPad.toFloat(), tintPaint)
+        } finally {
+            raw.recycle()
         }
-        val tintPaint = Paint(paintFlags).apply {
-            colorFilter = PorterDuffColorFilter(glyphColor, PorterDuff.Mode.SRC_IN)
-        }
-        canvas.drawBitmap(raw, innerPad.toFloat(), innerPad.toFloat(), tintPaint)
-        raw.recycle()
         return bmp
     }
 
@@ -313,16 +336,26 @@ class BundledIconEngine(private val context: Context) {
             else -> absHash(packageName) % 6
         }
 
+        val useDotShadow = !theme.isLight &&
+            sizePx >= context.dp(40) &&
+            BackgroundManager.hasCustomBackground(context)
+        val dotShadowR = context.dp(2).toFloat().coerceAtLeast(2f)
+        val dotShadowDy = context.dp(1).toFloat().coerceAtLeast(1f)
+        val dotShadowColor = Color.argb(155, 0, 0, 0)
+
         val fillAccent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = theme.accent
             style = Paint.Style.FILL
+            if (useDotShadow) setShadowLayer(dotShadowR, 0f, dotShadowDy, dotShadowColor)
         }
         val fillFg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = theme.iconFg
             style = Paint.Style.FILL
+            if (useDotShadow) setShadowLayer(dotShadowR, 0f, dotShadowDy, dotShadowColor)
         }
         val strokeFg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = theme.iconFg
+            if (useDotShadow) setShadowLayer(dotShadowR, 0f, dotShadowDy, dotShadowColor)
             style = Paint.Style.STROKE
             strokeWidth = (sizePx * 0.055f).coerceAtLeast(2f)
         }

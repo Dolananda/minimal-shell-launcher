@@ -82,6 +82,16 @@ class Storage(context: Context) {
         get() = prefs.getBoolean("bg_liquid_glass", false)
         set(value) = prefs.edit().putBoolean("bg_liquid_glass", value).apply()
 
+    var bgContrastMode: String
+        get() {
+            val raw = prefs.getString("bg_contrast_mode", BgContrastModes.AUTO) ?: BgContrastModes.AUTO
+            return when (raw) {
+                BgContrastModes.AUTO, BgContrastModes.LIGHT_TEXT, BgContrastModes.DARK_TEXT -> raw
+                else -> BgContrastModes.AUTO
+            }
+        }
+        set(value) = prefs.edit().putString("bg_contrast_mode", value).apply()
+
     var clock24h: Boolean
         get() = prefs.getBoolean("clock_24h", true)
         set(value) = prefs.edit().putBoolean("clock_24h", value).apply()
@@ -446,6 +456,7 @@ class Storage(context: Context) {
             put("bg_opacity", bgOpacity)
             put("bg_blur", bgBlur)
             put("bg_liquid_glass", bgLiquidGlass)
+            put("bg_contrast_mode", bgContrastMode)
             put("clock_24h", clock24h)
             put("hide_status_bar", hideStatusBar)
             put("double_tap_command", doubleTapCommandEnabled)
@@ -469,6 +480,12 @@ class Storage(context: Context) {
 
     fun importBackupJson(raw: String): Boolean = runCatching {
         val obj = JSONObject(raw)
+        val knownKeys = listOf(
+            "version", "theme_id", "font_override", "icon_style", "icon_shape",
+            "bg_opacity", "bg_blur", "bg_liquid_glass", "bg_contrast_mode",
+            "pinned_packages", "hidden_packages", "tasks_json", "notes_json"
+        )
+        if (knownKeys.none { obj.has(it) }) return@runCatching false
         val editor = prefs.edit()
         if (obj.has("theme_id")) editor.putString("theme_id", obj.getString("theme_id"))
         if (obj.has("font_override")) editor.putString("font_override", obj.getString("font_override"))
@@ -478,6 +495,7 @@ class Storage(context: Context) {
         if (obj.has("bg_opacity")) editor.putInt("bg_opacity", obj.getInt("bg_opacity").coerceIn(0, 100))
         if (obj.has("bg_blur")) editor.putInt("bg_blur", obj.getInt("bg_blur").coerceIn(0, 25))
         if (obj.has("bg_liquid_glass")) editor.putBoolean("bg_liquid_glass", obj.getBoolean("bg_liquid_glass"))
+        if (obj.has("bg_contrast_mode")) editor.putString("bg_contrast_mode", obj.getString("bg_contrast_mode"))
         if (obj.has("clock_24h")) editor.putBoolean("clock_24h", obj.getBoolean("clock_24h"))
         if (obj.has("hide_status_bar")) editor.putBoolean("hide_status_bar", obj.getBoolean("hide_status_bar"))
         if (obj.has("double_tap_command")) editor.putBoolean("double_tap_command", obj.getBoolean("double_tap_command"))

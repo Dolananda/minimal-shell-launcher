@@ -232,7 +232,11 @@ class TimelineView(
         val now = System.currentTimeMillis()
         val todayStart = ScheduleParser.startOfDayMillis(now)
 
-        background = context.themeBackdropDrawable(theme)
+        background = if (BackgroundManager.hasCustomBackground(context)) {
+            null
+        } else {
+            context.themeBackdropDrawable(theme)
+        }
         val uiFont = theme.uiTypeface(context, fontOverride)
         val boldFont = theme.boldTypeface(context, fontOverride)
         val monoFont = theme.monoTypeface(context)

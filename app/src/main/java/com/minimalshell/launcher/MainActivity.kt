@@ -94,6 +94,7 @@ class MainActivity : Activity() {
     private var settingsBgPreviewLabel: TextView? = null
     private var bgLoadToken = 0
     private var bgBlurRunnable: Runnable? = null
+    private var activeSettingsPage: String? = null
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -500,7 +501,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        mainHandler.removeCallbacks(focusTickRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
         stopHubTimeTicker()
     }
 
@@ -537,8 +538,11 @@ class MainActivity : Activity() {
             }
             REQ_IMPORT_BACKUP -> {
                 runCatching {
-                    val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    if (!json.isNullOrBlank() && storage.importBackupJson(json)) {
+                    val bytes = readUriBytesBounded(uri, maxBytes = 5 * 1024 * 1024)
+                    val json = bytes?.toString(Charsets.UTF_8)
+                    if (json == null) {
+                        showToast("Backup file too large (max 5 MB)")
+                    } else if (json.isNotBlank() && storage.importBackupJson(json)) {
                         activeTheme = Themes.byId(storage.themeId)
                         iconCache.invalidate()
                         applyThemeToUI()
@@ -554,25 +558,33 @@ class MainActivity : Activity() {
                 }
             }
             REQ_IMPORT_FONT -> {
+                val tmp = java.io.File(filesDir, "user_custom_font.tmp")
                 runCatching {
-                    val dest = FontManager.customFontFile(this)
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        dest.outputStream().use { output -> input.copyTo(output) }
+                    val bytes = readUriBytesBounded(uri, maxBytes = 15 * 1024 * 1024)
+                    if (bytes == null || bytes.size < 1024) {
+                        showToast("Invalid or oversized font file (max 15 MB)")
+                        return
                     }
-                    // Verify Android can parse this font file
-                    val tf = Typeface.createFromFile(dest)
+                    tmp.writeBytes(bytes)
+                    val tf = Typeface.createFromFile(tmp)
                     if (tf != null) {
+                        val dest = FontManager.customFontFile(this)
+                        if (dest.exists()) dest.delete()
+                        if (!tmp.renameTo(dest)) {
+                            tmp.copyTo(dest, overwrite = true)
+                            tmp.delete()
+                        }
                         FontManager.clearCustomFontCache()
                         storage.fontOverride = FontOverrides.CUSTOM
                         applyThemeToUI()
                         if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
                         showToast("Custom font applied")
                     } else {
-                        dest.delete()
+                        tmp.delete()
                         showToast("Invalid font file (.ttf or .otf required)")
                     }
                 }.onFailure {
-                    FontManager.customFontFile(this).delete()
+                    tmp.delete()
                     showToast("Could not load font (.ttf or .otf required)")
                 }
             }
@@ -647,7 +659,7 @@ class MainActivity : Activity() {
             isRearrangingHome -> setRearrangeMode(false)
             timelineView.visibility == View.VISIBLE -> showHome()
             insightsView.visibility == View.VISIBLE -> showHome()
-            settingsLayer.visibility == View.VISIBLE -> showHome()
+            settingsLayer.visibility == View.VISIBLE -> handleSettingsBack()
             drawerLayer.visibility == View.VISIBLE -> showHome()
             hubLayer.visibility == View.VISIBLE -> showHome()
             commandInput.text.isNotEmpty() -> {
@@ -763,7 +775,7 @@ class MainActivity : Activity() {
 
     private fun safeRegister(filter: IntentFilter) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(systemReceiver, filter, Context.RECEIVER_EXPORTED)
+            registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(systemReceiver, filter)
@@ -987,9 +999,9 @@ class MainActivity : Activity() {
 
         settingsIconBtn = TextView(this).apply {
             text = "⋯"
-            textSize = 22f
+            textSize = 18f
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(2), dp(2), dp(8))
+            setPadding(dp(10), dp(3), dp(10), dp(3))
             setOnClickListener { openSettings() }
         }
 
@@ -1377,7 +1389,7 @@ class MainActivity : Activity() {
         val hasCustomBg = BackgroundManager.hasCustomBackground(this)
         val glassOn = storage.bgLiquidGlass
         activeTheme = if (hasCustomBg) {
-            BackgroundManager.resolveThemeFromCache(baseTheme, storage.bgOpacity)
+            BackgroundManager.resolveThemeFromCache(baseTheme, storage.bgOpacity, storage.bgContrastMode)
                 .copy(liquidGlass = glassOn)
         } else {
             baseTheme.copy(liquidGlass = glassOn)
@@ -1461,7 +1473,8 @@ class MainActivity : Activity() {
         hubBadgeBtn.setTextColor(activeTheme.textPrimary)
         hubBadgeBtn.background = themeCardDrawable(activeTheme, minOf(radius, 12))
 
-        settingsIconBtn.setTextColor(activeTheme.textSecondary)
+        settingsIconBtn.setTextColor(activeTheme.textPrimary)
+        settingsIconBtn.background = themeCardDrawable(activeTheme, minOf(radius, 12))
 
         previewContainer.background = if (activeTheme.liquidGlass) {
             liquidGlassDrawable(activeTheme, minOf(radius, 14))
@@ -2348,6 +2361,35 @@ class MainActivity : Activity() {
                 hideKeyboard()
                 openSettings()
             }
+            is CommandAction.ToggleLiquidGlass -> {
+                commandInput.setText("")
+                hideKeyboard()
+                storage.bgLiquidGlass = !storage.bgLiquidGlass
+                applyThemeToUI()
+                if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
+                showToast(if (storage.bgLiquidGlass) "Liquid Glass ON" else "Liquid Glass OFF")
+            }
+            is CommandAction.PickBackground -> {
+                commandInput.setText("")
+                hideKeyboard()
+                launchBackgroundPicker()
+            }
+            is CommandAction.SetBgBlur -> {
+                commandInput.setText("")
+                hideKeyboard()
+                storage.bgBlur = action.level
+                applyCustomBackground()
+                if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
+                showToast("Background blur: ${if (action.level == 0) "Off" else action.level}")
+            }
+            is CommandAction.SetBgOpacity -> {
+                commandInput.setText("")
+                hideKeyboard()
+                storage.bgOpacity = action.percent
+                applyThemeToUI()
+                if (settingsLayer.visibility == View.VISIBLE) renderSettingsScreen()
+                showToast("Background opacity: ${action.percent}%")
+            }
             is CommandAction.IncompleteCommand -> {
                 // Wait for user to finish typing the command
             }
@@ -2661,6 +2703,22 @@ class MainActivity : Activity() {
     }
 
     private fun renderAzStrip() {
+        val hasCustomBg = BackgroundManager.hasCustomBackground(this)
+        val isGlass = activeTheme.liquidGlass
+        val isLight = activeTheme.isLight
+        val baseBarVisible = isGlass || hasCustomBg
+        val restingLetterColor = if (baseBarVisible) activeTheme.textPrimary else activeTheme.textSecondary
+
+        azStrip.setPadding(0, dp(4), 0, dp(4))
+        azStrip.clipChildren = false
+        azStrip.clipToPadding = false
+        azStrip.clipToOutline = false
+        azStrip.foreground = null
+        (azStrip.parent as? ViewGroup)?.apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+
         azStrip.removeAllViews()
         azLetterViews.clear()
         lastScrubbedLetter = null
@@ -2672,7 +2730,7 @@ class MainActivity : Activity() {
                 textSize = 10f
                 typeface = currentMonoFont()
                 gravity = Gravity.CENTER
-                setTextColor(activeTheme.textSecondary)
+                setTextColor(restingLetterColor)
                 isClickable = false
                 isFocusable = false
                 layoutParams = LinearLayout.LayoutParams(
@@ -2682,15 +2740,372 @@ class MainActivity : Activity() {
             azLetterViews.add(tv)
             azStrip.addView(tv)
         }
+
+        val maxShiftPx = dp(11).toFloat()
+        val maxBulgePx = dp(17).toFloat()
+        var waveCenterY = -1f
+        var waveStrength = 0f
+        var waveAnim: android.animation.ValueAnimator? = null
+
+        val surf = activeTheme.surface
+        val border = activeTheme.border
+        val accent = activeTheme.accent
+        val strokePx = maxOf(1.5f, dp(1).toFloat())
+        val baseCapR = dp(13).toFloat()
+        val stepPx = dp(3).coerceAtLeast(2)
+
+        val wavePath = android.graphics.Path()
+        val innerWavePath = android.graphics.Path()
+        val arcRect = android.graphics.RectF()
+        val pillRect = android.graphics.RectF()
+
+        val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val sheenPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val rimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = strokePx
+        }
+        val innerRimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        val crestGlowRadius = dp(44).toFloat()
+        val crestMatrix = android.graphics.Matrix()
+        val crestShader = android.graphics.RadialGradient(
+            0f, 0f, crestGlowRadius,
+            intArrayOf(
+                Color.argb(if (isGlass) 88 else 58, Color.red(accent), Color.green(accent), Color.blue(accent)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        val crestPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            shader = crestShader
+        }
+
+        val waveRimSpan = dp(60).toFloat()
+        val waveRimMatrix = android.graphics.Matrix()
+        val waveRimShader = android.graphics.LinearGradient(
+            0f, -waveRimSpan, 0f, waveRimSpan,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.argb(if (isGlass) 215 else 185, Color.red(accent), Color.green(accent), Color.blue(accent)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        val waveRimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = maxOf(strokePx, dp(1).toFloat() * 1.4f)
+            shader = waveRimShader
+        }
+
+        val thumbFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val thumbStrokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = maxOf(1.25f, dp(1).toFloat())
+        }
+        val thumbH = dp(22).toFloat()
+        val thumbPadX = dp(3).toFloat()
+
+        fun currentSpanPx(stripH: Float): Float {
+            val innerH = (stripH - azStrip.paddingTop - azStrip.paddingBottom).coerceAtLeast(1f)
+            return (innerH / letters.size.toFloat() * 3.6f).coerceAtLeast(dp(44).toFloat())
+        }
+
+        fun bulgeAt(y: Float, cy: Float, strength: Float, span: Float): Float {
+            if (strength <= 0.001f || cy < 0f) return 0f
+            val dist = kotlin.math.abs(y - cy)
+            if (dist >= span) return 0f
+            val u = 0.5f * (1f + kotlin.math.cos(kotlin.math.PI * dist / span).toFloat())
+            return maxBulgePx * strength * u
+        }
+
+        fun buildWavePath(
+            out: android.graphics.Path,
+            w: Float,
+            h: Float,
+            inset: Float,
+            cy: Float,
+            strength: Float,
+            span: Float
+        ) {
+            val left = inset
+            val right = w - inset
+            val top = inset
+            val bottom = h - inset
+            val r = minOf(baseCapR - inset, (right - left) / 2f).coerceAtLeast(1f)
+            val yTop = top + r
+            val yBot = (bottom - r).coerceAtLeast(yTop)
+
+            val leftTop = left - bulgeAt(yTop, cy, strength, span)
+            val leftBot = left - bulgeAt(yBot, cy, strength, span)
+
+            out.reset()
+            out.moveTo(right, yTop)
+            out.lineTo(right, yBot)
+
+            arcRect.set(right - 2f * r, bottom - 2f * r, right, bottom)
+            out.arcTo(arcRect, 0f, 90f, false)
+            out.lineTo(leftBot + r, bottom)
+            arcRect.set(leftBot, bottom - 2f * r, leftBot + 2f * r, bottom)
+            out.arcTo(arcRect, 90f, 90f, false)
+
+            val steps = ((yBot - yTop) / stepPx).toInt().coerceIn(16, 180)
+            for (i in 1..steps) {
+                val frac = i.toFloat() / steps.toFloat()
+                val y = yBot - (yBot - yTop) * frac
+                out.lineTo(left - bulgeAt(y, cy, strength, span), y)
+            }
+
+            arcRect.set(leftTop, top, leftTop + 2f * r, top + 2f * r)
+            out.arcTo(arcRect, 180f, 90f, false)
+            out.lineTo(right - r, top)
+            arcRect.set(right - 2f * r, top, right, top + 2f * r)
+            out.arcTo(arcRect, 270f, 90f, false)
+            out.close()
+        }
+
+        val waveDrawable = object : android.graphics.drawable.Drawable() {
+            override fun onBoundsChange(bounds: android.graphics.Rect) {
+                super.onBoundsChange(bounds)
+                val w = bounds.width().toFloat()
+                val h = bounds.height().toFloat()
+                if (w <= 0f || h <= 0f) return
+
+                if (isGlass) {
+                    val liftR = Color.red(surf) + ((255 - Color.red(surf)) * 0.08f).toInt()
+                    val liftG = Color.green(surf) + ((255 - Color.green(surf)) * 0.08f).toInt()
+                    val liftB = Color.blue(surf) + ((255 - Color.blue(surf)) * 0.08f).toInt()
+                    val topFill = if (isLight) {
+                        Color.argb(136, 255, 255, 255)
+                    } else {
+                        Color.argb(92, liftR, liftG, liftB)
+                    }
+                    val botFill = if (isLight) {
+                        Color.argb(116, Color.red(surf), Color.green(surf), Color.blue(surf))
+                    } else {
+                        Color.argb(116, Color.red(surf), Color.green(surf), Color.blue(surf))
+                    }
+                    fillPaint.shader = android.graphics.LinearGradient(
+                        0f, 0f, 0f, h, topFill, botFill, android.graphics.Shader.TileMode.CLAMP
+                    )
+                    sheenPaint.shader = android.graphics.LinearGradient(
+                        0f, 0f, 0f, h * 0.45f,
+                        intArrayOf(
+                            if (isLight) Color.argb(74, 255, 255, 255) else Color.argb(34, 255, 255, 255),
+                            if (isLight) Color.argb(14, 255, 255, 255) else Color.argb(6, 255, 255, 255),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.50f, 1f),
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                    rimPaint.shader = android.graphics.LinearGradient(
+                        -maxBulgePx, 0f, w, h,
+                        intArrayOf(
+                            if (isLight) Color.argb(195, 255, 255, 255) else Color.argb(122, 255, 255, 255),
+                            if (isLight) Color.argb(46, 145, 155, 170) else Color.argb(24, 255, 255, 255),
+                            if (isLight) Color.argb(138, 255, 255, 255) else Color.argb(70, 255, 255, 255)
+                        ),
+                        floatArrayOf(0f, 0.52f, 1f),
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                    innerRimPaint.shader = android.graphics.LinearGradient(
+                        0f, 0f, 0f, h,
+                        if (isLight) Color.argb(68, 255, 255, 255) else Color.argb(28, 255, 255, 255),
+                        Color.TRANSPARENT,
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                } else {
+                    fillPaint.shader = null
+                    fillPaint.color = Color.argb(
+                        if (isLight) 212 else 188,
+                        Color.red(surf), Color.green(surf), Color.blue(surf)
+                    )
+                    rimPaint.shader = null
+                    rimPaint.color = border
+                }
+            }
+
+            override fun draw(canvas: android.graphics.Canvas) {
+                val w = bounds.width().toFloat()
+                val h = bounds.height().toFloat()
+                if (w <= 0f || h <= 0f) return
+
+                val barAlpha = if (baseBarVisible) 1f else waveStrength
+                if (barAlpha <= 0.01f) return
+
+                val half = strokePx / 2f
+                val span = currentSpanPx(h)
+                buildWavePath(wavePath, w, h, half, waveCenterY, waveStrength, span)
+
+                val alphaInt = (255f * barAlpha).toInt().coerceIn(0, 255)
+                if (isGlass) {
+                    fillPaint.alpha = alphaInt
+                    canvas.drawPath(wavePath, fillPaint)
+
+                    val save = canvas.save()
+                    canvas.clipPath(wavePath)
+                    sheenPaint.alpha = alphaInt
+                    canvas.drawRect(-maxBulgePx - 4f, 0f, w, h * 0.45f, sheenPaint)
+
+                    if (waveStrength > 0.01f && waveCenterY >= 0f) {
+                        val peakX = half - maxBulgePx * 0.4f * waveStrength
+                        crestMatrix.setTranslate(peakX, waveCenterY)
+                        crestShader.setLocalMatrix(crestMatrix)
+                        crestPaint.alpha = (255f * waveStrength).toInt().coerceIn(0, 255)
+                        canvas.drawCircle(peakX, waveCenterY, crestGlowRadius, crestPaint)
+                    }
+                    canvas.restoreToCount(save)
+
+                    if (w > strokePx * 3f && h > strokePx * 3f) {
+                        buildWavePath(innerWavePath, w, h, strokePx + 1f, waveCenterY, waveStrength, span)
+                        innerRimPaint.alpha = alphaInt
+                        canvas.drawPath(innerWavePath, innerRimPaint)
+                    }
+                    rimPaint.alpha = alphaInt
+                    canvas.drawPath(wavePath, rimPaint)
+                } else {
+                    fillPaint.alpha = ((if (isLight) 212 else 188) * barAlpha).toInt().coerceIn(0, 255)
+                    canvas.drawPath(wavePath, fillPaint)
+
+                    if (waveStrength > 0.01f && waveCenterY >= 0f) {
+                        val save = canvas.save()
+                        canvas.clipPath(wavePath)
+                        val peakX = half - maxBulgePx * 0.4f * waveStrength
+                        crestMatrix.setTranslate(peakX, waveCenterY)
+                        crestShader.setLocalMatrix(crestMatrix)
+                        crestPaint.alpha = (255f * waveStrength).toInt().coerceIn(0, 255)
+                        canvas.drawCircle(peakX, waveCenterY, crestGlowRadius, crestPaint)
+                        canvas.restoreToCount(save)
+                    }
+
+                    rimPaint.alpha = alphaInt
+                    canvas.drawPath(wavePath, rimPaint)
+                }
+
+                if (waveStrength > 0.01f && waveCenterY >= 0f) {
+                    // Localized accent rim highlight gliding along the wave curve
+                    waveRimMatrix.setTranslate(0f, waveCenterY)
+                    waveRimShader.setLocalMatrix(waveRimMatrix)
+                    waveRimPaint.alpha = (255f * waveStrength).toInt().coerceIn(0, 255)
+                    canvas.drawPath(wavePath, waveRimPaint)
+
+                    // Elastic bead highlight framing the active letter inside the wave crest
+                    val halfThumb = thumbH / 2f
+                    val pad = dp(4).toFloat()
+                    val cy = waveCenterY.coerceIn(pad + halfThumb, (h - pad - halfThumb).coerceAtLeast(pad + halfThumb))
+                    val peakBulge = bulgeAt(cy, waveCenterY, waveStrength, span)
+                    val pLeft = half - peakBulge + thumbPadX
+                    val pRight = (w - half - thumbPadX).coerceAtLeast(pLeft + dp(12))
+                    pillRect.set(pLeft, cy - halfThumb, pRight, cy + halfThumb)
+                    val pillR = halfThumb
+                    thumbFillPaint.color = Color.argb(
+                        (56f * waveStrength).toInt().coerceIn(0, 255),
+                        Color.red(accent), Color.green(accent), Color.blue(accent)
+                    )
+                    thumbStrokePaint.color = Color.argb(
+                        (185f * waveStrength).toInt().coerceIn(0, 255),
+                        Color.red(accent), Color.green(accent), Color.blue(accent)
+                    )
+                    canvas.drawRoundRect(pillRect, pillR, pillR, thumbFillPaint)
+                    canvas.drawRoundRect(pillRect, pillR, pillR, thumbStrokePaint)
+                }
+            }
+
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {}
+
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+        }
+        azStrip.background = waveDrawable
+
+        val r0 = Color.red(restingLetterColor)
+        val g0 = Color.green(restingLetterColor)
+        val b0 = Color.blue(restingLetterColor)
+        val a0 = Color.alpha(restingLetterColor)
+        val r1 = Color.red(accent)
+        val g1 = Color.green(accent)
+        val b1 = Color.blue(accent)
+        val a1 = Color.alpha(accent)
+
+        val applyWaveFrame: () -> Unit = {
+            val stripH = azStrip.height.coerceAtLeast(1)
+            val padTop = azStrip.paddingTop.toFloat()
+            val innerH = (stripH - padTop - azStrip.paddingBottom).coerceAtLeast(1f)
+            val floatIdx = ((waveCenterY - padTop) / innerH) * letters.size - 0.5f
+
+            if (waveStrength <= 0.002f || waveCenterY < 0f) {
+                for (tv in azLetterViews) {
+                    tv.translationX = 0f
+                    tv.scaleX = 1f
+                    tv.scaleY = 1f
+                    tv.setTextColor(restingLetterColor)
+                }
+            } else {
+                for (i in azLetterViews.indices) {
+                    val tv = azLetterViews[i]
+                    val dist = kotlin.math.abs(i - floatIdx)
+                    val u = if (dist < 3.5f) {
+                        0.5f * (1f + kotlin.math.cos(kotlin.math.PI * dist / 3.5f).toFloat())
+                    } else 0f
+                    val t = u * waveStrength
+                    tv.translationX = -maxShiftPx * t
+                    val scale = 1f + 0.34f * t
+                    tv.scaleX = scale
+                    tv.scaleY = scale
+                    if (t > 0.01f) {
+                        tv.setTextColor(
+                            Color.argb(
+                                (a0 + (a1 - a0) * t).toInt().coerceIn(0, 255),
+                                (r0 + (r1 - r0) * t).toInt().coerceIn(0, 255),
+                                (g0 + (g1 - g0) * t).toInt().coerceIn(0, 255),
+                                (b0 + (b1 - b0) * t).toInt().coerceIn(0, 255)
+                            )
+                        )
+                    } else {
+                        tv.setTextColor(restingLetterColor)
+                    }
+                }
+            }
+            waveDrawable.invalidateSelf()
+            azStrip.invalidate()
+            (azStrip.parent as? View)?.invalidate()
+        }
+
+        val animateWaveStrength: (Float, Long) -> Unit = { target, durMs ->
+            waveAnim?.cancel()
+            waveAnim = android.animation.ValueAnimator.ofFloat(waveStrength, target).apply {
+                duration = durMs
+                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+                addUpdateListener { anim ->
+                    waveStrength = anim.animatedValue as Float
+                    applyWaveFrame()
+                }
+                start()
+            }
+        }
+
         azStrip.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                     val h = v.height.coerceAtLeast(1)
-                    val idx = ((event.y / h) * letters.size)
+                    val padTop = v.paddingTop.toFloat()
+                    val innerH = (h - padTop - v.paddingBottom).coerceAtLeast(1f)
+                    val idx = (((event.y - padTop) / innerH) * letters.size)
                         .toInt()
                         .coerceIn(0, letters.lastIndex)
                     val letter = letters[idx]
+                    waveCenterY = event.y.coerceIn(0f, h.toFloat())
                     positionAzBubble(event.y, h)
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        animateWaveStrength(1f, 120L)
+                    } else {
+                        applyWaveFrame()
+                    }
                     if (idx != lastScrubbedIndex) {
                         highlightAzLetter(idx)
                         lastScrubbedIndex = idx
@@ -2703,6 +3118,7 @@ class MainActivity : Activity() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     highlightAzLetter(-1)
+                    animateWaveStrength(0f, 220L)
                     lastScrubbedIndex = -1
                     lastScrubbedLetter = null
                     hideAzBubble()
@@ -2715,16 +3131,10 @@ class MainActivity : Activity() {
 
     private fun highlightAzLetter(activeIdx: Int) {
         if (lastScrubbedIndex in azLetterViews.indices && lastScrubbedIndex != activeIdx) {
-            val prev = azLetterViews[lastScrubbedIndex]
-            prev.setTextColor(activeTheme.textSecondary)
-            prev.typeface = currentMonoFont()
-            prev.textSize = 10f
+            azLetterViews[lastScrubbedIndex].typeface = currentMonoFont()
         }
         if (activeIdx in azLetterViews.indices) {
-            val cur = azLetterViews[activeIdx]
-            cur.setTextColor(activeTheme.accent)
-            cur.typeface = currentMonoBoldFont()
-            cur.textSize = 12f
+            azLetterViews[activeIdx].typeface = currentMonoBoldFont()
         }
     }
 
@@ -3696,7 +4106,8 @@ class MainActivity : Activity() {
                 v.translationY = 0f
             }
         }
-        val useBlurredBg = (target === drawerLayer || target === hubLayer) &&
+        val useBlurredBg = (target === drawerLayer || target === hubLayer ||
+            target === timelineView || target === insightsView) &&
             BackgroundManager.hasCustomBackground(this)
         if (useBlurredBg) {
             if (overlayBgLayer.visibility != View.VISIBLE) {
@@ -3764,6 +4175,7 @@ class MainActivity : Activity() {
     }
 
     private fun openSettings() {
+        activeSettingsPage = null
         hideKeyboard()
         stopHubTimeTicker()
         if (isRearrangingHome) setRearrangeMode(false)
@@ -3805,416 +4217,597 @@ class MainActivity : Activity() {
         }.getOrElse { pkg }
     }
 
-    private fun renderSettingsScreen() {
-        val savedScrollY = settingsLayer.scrollY
+    private fun readUriBytesBounded(uri: Uri, maxBytes: Int): ByteArray? {
+        return contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) return@use null
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getInstalledVersionName(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "1.7.1"
+    }.getOrDefault("1.7.1")
+
+    private fun addSettingsSubheader(target: LinearLayout, title: String) {
+        target.addView(TextView(this).apply {
+            text = title
+            textSize = 10.5f
+            letterSpacing = 0.14f
+            typeface = currentMonoBoldFont()
+            setTextColor(activeTheme.textSecondary)
+            setPadding(dp(2), dp(12), dp(2), dp(6))
+        })
+    }
+
+    private fun navigateToSettingsPage(pageId: String?) {
+        activeSettingsPage = pageId
+        renderSettingsScreen(animateDir = if (pageId != null) 1 else -1, resetScroll = true)
+    }
+
+    private fun handleSettingsBack() {
+        if (activeSettingsPage != null) {
+            navigateToSettingsPage(null)
+        } else {
+            showHome()
+        }
+    }
+
+    private fun addSettingsCategoryRow(id: String, title: String) {
+        val radius = minOf(activeTheme.cornerRadiusDp, 12)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = themeCardDrawable(activeTheme, radiusDp = radius)
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            setOnClickListener {
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                navigateToSettingsPage(id)
+            }
+        }
+
+        row.addView(TextView(this).apply {
+            text = title
+            textSize = 13f
+            letterSpacing = 0.14f
+            typeface = currentMonoBoldFont()
+            setTextColor(activeTheme.textPrimary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+
+        row.addView(TextView(this).apply {
+            text = "→"
+            textSize = 16f
+            typeface = currentMonoFont()
+            setTextColor(activeTheme.textSecondary)
+            setPadding(dp(10), 0, 0, 0)
+        })
+
+        settingsContent.addView(
+            row,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        )
+    }
+
+    private fun renderSettingsScreen(animateDir: Int = 0, resetScroll: Boolean = false) {
+        val savedScrollY = if (resetScroll) 0 else settingsLayer.scrollY
         settingsRowScrollMap.forEach { (key, hsv) ->
             settingsRowSavedX[key] = hsv.scrollX
         }
         settingsRowScrollMap.clear()
         settingsContent.removeAllViews()
+        settingsBgPreviewImage = null
+        settingsBgPreviewClock = null
+        settingsBgPreviewLabel = null
+
+        val page = activeSettingsPage
+        val pageTitle = when (page) {
+            "appearance" -> "APPEARANCE"
+            "layout" -> "HOME & LAYOUT"
+            "detox" -> "FOCUS & DETOX"
+            "system" -> "SYSTEM & DATA"
+            "about" -> "COMMANDS & ABOUT"
+            else -> "MINIMALSHELL SETTINGS"
+        }
 
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(14))
         }
-        topRow.addView(TextView(this).apply {
-            text = "MINIMALSHELL SETTINGS"
-            textSize = 13f
-            letterSpacing = 0.16f
-            typeface = currentMonoFont()
-            setTextColor(activeTheme.textSecondary)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
+
+        if (page != null) {
+            val backGroup = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), dp(12), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    navigateToSettingsPage(null)
+                }
+            }
+            backGroup.addView(TextView(this).apply {
+                text = "←"
+                textSize = 18f
+                typeface = currentMonoBoldFont()
+                setTextColor(activeTheme.accent)
+                setPadding(0, 0, dp(10), 0)
+            })
+            backGroup.addView(TextView(this).apply {
+                text = pageTitle
+                textSize = 13f
+                letterSpacing = 0.16f
+                typeface = currentMonoBoldFont()
+                setTextColor(activeTheme.textPrimary)
+            })
+            topRow.addView(backGroup)
+        } else {
+            topRow.addView(TextView(this).apply {
+                text = pageTitle
+                textSize = 13f
+                letterSpacing = 0.16f
+                typeface = currentMonoFont()
+                setTextColor(activeTheme.textSecondary)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+
         topRow.addView(TextView(this).apply {
             text = "✕"
             textSize = 18f
             setTextColor(activeTheme.textPrimary)
             setPadding(dp(12), dp(4), dp(4), dp(4))
-            setOnClickListener { showHome() }
+            setOnClickListener {
+                activeSettingsPage = null
+                showHome()
+            }
         })
         settingsContent.addView(topRow)
 
-        // Clean text-only Insights button
-        val insightsBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = themeAccentDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            setOnClickListener { openInsights() }
-        }
-        insightsBtn.addView(TextView(this).apply {
-            text = "Insights"
-            textSize = 15f
-            typeface = currentMonoBoldFont()
-            setTextColor(activeTheme.accentText)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        insightsBtn.addView(TextView(this).apply {
-            text = "→"
-            textSize = 16f
-            setTextColor(activeTheme.accentText)
-        })
-        settingsContent.addView(insightsBtn, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(4) })
+        val usageGranted = InsightsEngine.hasUsagePermission(this)
+        val notifGranted = NotificationHubService.isPermissionGranted(this)
+        val contactsGranted = ContactsHelper.hasPermission(this)
+        val appMap = allApps.associateBy { it.packageName }
+        val mutedPkgs = storage.getMutedHubPackages()
+        val hiddenPkgs = storage.getHiddenPackages()
+        val versionName = getInstalledVersionName()
 
-        // Theme Picker with Live Built-In Icon & Studio Font Preview
-        addSectionTitle("THEMES")
-        Themes.ALL.forEach { t ->
-            val selected = t.id == activeTheme.id
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = themeCardDrawable(
-                    activeTheme,
-                    radiusDp = minOf(activeTheme.cornerRadiusDp, 12),
-                    selected = selected
-                )
-                setPadding(dp(12), dp(10), dp(14), dp(10))
-                setOnClickListener {
-                    storage.themeId = t.id
-                    activeTheme = t
+        when (page) {
+            null -> {
+                // Main Settings Index
+                val insightsBtn = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = themeAccentDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
+                    setPadding(dp(16), dp(14), dp(16), dp(14))
+                    setOnClickListener { openInsights() }
+                }
+                insightsBtn.addView(TextView(this).apply {
+                    text = "Insights"
+                    textSize = 15f
+                    typeface = currentMonoBoldFont()
+                    setTextColor(activeTheme.accentText)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                insightsBtn.addView(TextView(this).apply {
+                    text = "→"
+                    textSize = 16f
+                    setTextColor(activeTheme.accentText)
+                })
+                settingsContent.addView(insightsBtn, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) })
+
+                addSettingsCategoryRow("appearance", "APPEARANCE")
+                addSettingsCategoryRow("layout", "HOME & LAYOUT")
+                addSettingsCategoryRow("detox", "FOCUS & DETOX")
+                addSettingsCategoryRow("system", "SYSTEM & DATA")
+                addSettingsCategoryRow("about", "COMMANDS & ABOUT")
+
+                settingsContent.addView(TextView(this).apply {
+                    text = "MinimalShell v$versionName  ·  Offline-first  ·  Zero internet permission"
+                    textSize = 10.5f
+                    typeface = currentMonoFont()
+                    setTextColor(activeTheme.textSecondary)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(24), dp(4), dp(8))
+                })
+            }
+
+            "appearance" -> {
+                addSettingsSubheader(settingsContent, "THEMES")
+                Themes.ALL.forEach { t ->
+                    val selected = t.id == activeTheme.id
+                    val card = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = themeCardDrawable(
+                            activeTheme,
+                            radiusDp = minOf(activeTheme.cornerRadiusDp, 12),
+                            selected = selected
+                        )
+                        setPadding(dp(12), dp(10), dp(14), dp(10))
+                        setOnClickListener {
+                            storage.themeId = t.id
+                            activeTheme = t
+                            iconCache.invalidate()
+                            applyThemeToUI()
+                            preloadActiveIconPack()
+                            renderSettingsScreen()
+                        }
+                    }
+
+                    val iconHolder = FrameLayout(this).apply {
+                        background = roundedDrawable(t.bg, t.border, minOf(t.cornerRadiusDp, 10), 1)
+                        setPadding(dp(4), dp(4), dp(4), dp(4))
+                    }
+                    val previewIcon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                    iconHolder.addView(previewIcon, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+                    card.addView(iconHolder, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(12) })
+                    iconCache.bindBundledPreview(previewIcon, "phone", "Phone", 34, t, IconStyles.THEME, IconShapes.THEME)
+
+                    val textCol = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    textCol.addView(TextView(this).apply {
+                        text = t.label
+                        textSize = 15.5f * t.effectiveUiTextScale(FontOverrides.THEME)
+                        typeface = t.boldTypeface(this@MainActivity, FontOverrides.THEME)
+                        setTextColor(if (selected) activeTheme.accent else activeTheme.textPrimary)
+                    })
+                    textCol.addView(TextView(this).apply {
+                        text = t.subtitle
+                        textSize = 11f
+                        typeface = currentMonoFont()
+                        setTextColor(activeTheme.textSecondary)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    card.addView(textCol)
+
+                    if (selected) {
+                        card.addView(TextView(this).apply {
+                            text = "●"
+                            textSize = 14f
+                            setTextColor(activeTheme.accent)
+                        })
+                    }
+
+                    settingsContent.addView(card, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) })
+                }
+
+                addBackgroundSettingsSection(settingsContent)
+
+                addSettingsSubheader(settingsContent, "ICON STYLE")
+                settingsContent.addView(makeChipSelectorRow("icon_style", IconStyles.ALL, storage.iconStyle) { id ->
+                    storage.iconStyle = id
+                    if (activeExternalPack() != null) storage.setThemeIconPack(activeTheme.id, null)
                     iconCache.invalidate()
                     applyThemeToUI()
-                    preloadActiveIconPack()
                     renderSettingsScreen()
-                }
-            }
-
-            // Live preview of this theme's signature built-in icon style on its own background
-            val iconHolder = FrameLayout(this).apply {
-                background = roundedDrawable(t.bg, t.border, minOf(t.cornerRadiusDp, 10), 1)
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-            }
-            val previewIcon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-            iconHolder.addView(previewIcon, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
-            card.addView(iconHolder, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(12) })
-            iconCache.bindBundledPreview(previewIcon, "phone", "Phone", 34, t, IconStyles.THEME, IconShapes.THEME)
-
-            val textCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            textCol.addView(TextView(this).apply {
-                text = t.label
-                textSize = 15.5f * t.effectiveUiTextScale(FontOverrides.THEME)
-                typeface = t.boldTypeface(this@MainActivity, FontOverrides.THEME)
-                setTextColor(if (selected) activeTheme.accent else activeTheme.textPrimary)
-            })
-            textCol.addView(TextView(this).apply {
-                text = t.subtitle
-                textSize = 11f
-                typeface = currentMonoFont()
-                setTextColor(activeTheme.textSecondary)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            card.addView(textCol)
-
-            if (selected) {
-                card.addView(TextView(this).apply {
-                    text = "●"
-                    textSize = 14f
-                    setTextColor(activeTheme.accent)
                 })
-            }
 
-            settingsContent.addView(card, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) })
-        }
+                addSettingsSubheader(settingsContent, "ICON SHAPE")
+                settingsContent.addView(makeChipSelectorRow("icon_shape", IconShapes.ALL, storage.iconShape) { id ->
+                    storage.iconShape = id
+                    iconCache.invalidate()
+                    renderEssentials()
+                    refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                    renderSettingsScreen()
+                })
 
-        // Built-In Niagara-Style Icon Styles (Zero External Downloads Needed!)
-        addBackgroundSettingsSection()
-
-        addSectionTitle("ICON STYLE")
-        settingsContent.addView(makeChipSelectorRow("icon_style", IconStyles.ALL, storage.iconStyle) { id ->
-            storage.iconStyle = id
-            // Switching built-in icon style clears any external pack override on this theme so change is immediate
-            if (activeExternalPack() != null) storage.setThemeIconPack(activeTheme.id, null)
-            iconCache.invalidate()
-            applyThemeToUI()
-            renderSettingsScreen()
-        })
-
-        addSectionTitle("ICON SHAPE")
-        settingsContent.addView(makeChipSelectorRow("icon_shape", IconShapes.ALL, storage.iconShape) { id ->
-            storage.iconShape = id
-            iconCache.invalidate()
-            renderEssentials()
-            refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-            renderSettingsScreen()
-        })
-
-        // Built-In Studio Fonts + Custom Font Import (Niagara-style)
-        addSectionTitle("FONT STYLE")
-        val fontOptions = FontOverrides.ALL.toMutableList()
-        if (FontManager.hasCustomFont(this)) {
-            fontOptions.add(FontOverrides.CUSTOM to "Imported Font")
-        }
-        settingsContent.addView(makeFontChipSelectorRow("font_style", fontOptions, storage.fontOverride) { id ->
-            storage.fontOverride = id
-            applyThemeToUI()
-            renderSettingsScreen()
-        })
-        settingsContent.addView(makeSettingsActionRow(
-            if (FontManager.hasCustomFont(this)) "Replace Custom Font (.ttf / .otf)" else "Import Custom Font (.ttf / .otf)"
-        ) {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-            }
-            runCatching {
-                @Suppress("DEPRECATION")
-                startActivityForResult(intent, REQ_IMPORT_FONT)
-            }.onFailure { showToast("File picker unavailable") }
-        })
-
-        // Optional External Icon Pack section — ONLY shown quietly if user already has one installed
-        val activePackPkg = activeExternalPack()
-        if (installedIconPacks.isNotEmpty() || activePackPkg != null) {
-            val installedMap = installedIconPacks.associateBy { it.packageName }
-            addSectionTitle("EXTERNAL ICON PACK (OPTIONAL)")
-            val packOptions = mutableListOf<Pair<String, String>>()
-            packOptions.add("" to "Use Built-In")
-            installedIconPacks.forEach { packOptions.add(it.packageName to it.label) }
-            settingsContent.addView(makeChipSelectorRow("ext_pack", packOptions, activePackPkg.orEmpty()) { chosenPkg ->
-                val pkgOrNull = chosenPkg.takeIf { it.isNotBlank() }
-                storage.setThemeIconPack(activeTheme.id, pkgOrNull)
-                if (pkgOrNull != null) {
-                    val packMeta = installedIconPacks.firstOrNull { it.packageName == pkgOrNull }
-                    if (packMeta != null) storage.setThemeTintExternal(activeTheme.id, packMeta.likelyMonochrome)
+                addSettingsSubheader(settingsContent, "FONT STYLE")
+                val fontOptions = FontOverrides.ALL.toMutableList()
+                if (FontManager.hasCustomFont(this)) {
+                    fontOptions.add(FontOverrides.CUSTOM to "Imported Font")
                 }
-                iconCache.invalidate()
-                preloadActiveIconPack()
-                renderEssentials()
-                refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-                renderSettingsScreen()
-            })
+                settingsContent.addView(makeFontChipSelectorRow("font_style", fontOptions, storage.fontOverride) { id ->
+                    storage.fontOverride = id
+                    applyThemeToUI()
+                    renderSettingsScreen()
+                })
+                settingsContent.addView(makeSettingsActionRow(
+                    if (FontManager.hasCustomFont(this)) "Replace Custom Font (.ttf / .otf)" else "Import Custom Font (.ttf / .otf)"
+                ) {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_IMPORT_FONT)
+                    }.onFailure { showToast("File picker unavailable") }
+                })
 
-            if (activePackPkg != null) {
-                val activePackLabel = installedMap[activePackPkg]?.label ?: activePackPkg.substringAfterLast('.')
+                val activePackPkg = activeExternalPack()
+                if (installedIconPacks.isNotEmpty() || activePackPkg != null) {
+                    val installedMap = installedIconPacks.associateBy { it.packageName }
+                    addSettingsSubheader(settingsContent, "EXTERNAL ICON PACK (OPTIONAL)")
+                    val packOptions = mutableListOf<Pair<String, String>>()
+                    packOptions.add("" to "Use Built-In")
+                    installedIconPacks.forEach { packOptions.add(it.packageName to it.label) }
+                    settingsContent.addView(makeChipSelectorRow("ext_pack", packOptions, activePackPkg.orEmpty()) { chosenPkg ->
+                        val pkgOrNull = chosenPkg.takeIf { it.isNotBlank() }
+                        storage.setThemeIconPack(activeTheme.id, pkgOrNull)
+                        if (pkgOrNull != null) {
+                            val packMeta = installedIconPacks.firstOrNull { it.packageName == pkgOrNull }
+                            if (packMeta != null) storage.setThemeTintExternal(activeTheme.id, packMeta.likelyMonochrome)
+                        }
+                        iconCache.invalidate()
+                        preloadActiveIconPack()
+                        renderEssentials()
+                        refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                        renderSettingsScreen()
+                    })
+
+                    if (activePackPkg != null) {
+                        val activePackLabel = installedMap[activePackPkg]?.label ?: activePackPkg.substringAfterLast('.')
+                        settingsContent.addView(makeToggleRow(
+                            "Tint $activePackLabel to theme colors",
+                            activeTintExternal()
+                        ) { checked ->
+                            storage.setThemeTintExternal(activeTheme.id, checked)
+                            iconCache.invalidate()
+                            renderEssentials()
+                            refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                        })
+                        settingsContent.addView(makeChipSelectorRow("ext_frame", IconFrameModes.ALL, storage.externalIconFrame) { mode ->
+                            storage.externalIconFrame = mode
+                            iconCache.invalidate()
+                            renderEssentials()
+                            refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                            renderSettingsScreen()
+                        })
+                    }
+                }
+            }
+
+            "layout" -> {
+                addSettingsSubheader(settingsContent, "GRID COLUMNS")
+                val gridColsOpts = listOf("4" to "4 Columns", "3" to "3 Columns")
+                settingsContent.addView(makeChipSelectorRow("grid_cols", gridColsOpts, storage.homeGridColumns.toString()) { id ->
+                    storage.homeGridColumns = id.toIntOrNull() ?: 4
+                    renderEssentials()
+                    renderSettingsScreen()
+                })
+                addSettingsSubheader(settingsContent, "DISPLAY & GESTURES")
                 settingsContent.addView(makeToggleRow(
-                    "Tint $activePackLabel to theme colors",
-                    activeTintExternal()
+                    "24-hour clock format",
+                    storage.clock24h
                 ) { checked ->
-                    storage.setThemeTintExternal(activeTheme.id, checked)
-                    iconCache.invalidate()
-                    renderEssentials()
-                    refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
+                    storage.clock24h = checked
+                    updateClockAndMeta()
                 })
-                settingsContent.addView(makeChipSelectorRow("ext_frame", IconFrameModes.ALL, storage.externalIconFrame) { mode ->
-                    storage.externalIconFrame = mode
-                    iconCache.invalidate()
-                    renderEssentials()
-                    refreshDrawerList(drawerSearchInput.text?.toString().orEmpty())
-                    renderSettingsScreen()
+                settingsContent.addView(makeToggleRow(
+                    "Hide top status bar",
+                    storage.hideStatusBar
+                ) { checked ->
+                    storage.hideStatusBar = checked
+                    applyStatusBarVisibility()
+                    rootFrame.requestApplyInsets()
+                })
+                settingsContent.addView(makeToggleRow(
+                    "Double-tap empty space for command bar",
+                    storage.doubleTapCommandEnabled
+                ) { checked ->
+                    storage.doubleTapCommandEnabled = checked
                 })
             }
-        }
 
-        // Home Grid & Clock
-        addSectionTitle("HOME LAYOUT")
-        val gridColsOpts = listOf("4" to "4 Columns", "3" to "3 Columns")
-        settingsContent.addView(makeChipSelectorRow("grid_cols", gridColsOpts, storage.homeGridColumns.toString()) { id ->
-            storage.homeGridColumns = id.toIntOrNull() ?: 4
-            renderEssentials()
-            renderSettingsScreen()
-        })
-        settingsContent.addView(makeToggleRow(
-            "24-hour clock format",
-            storage.clock24h
-        ) { checked ->
-            storage.clock24h = checked
-            updateClockAndMeta()
-        })
-        settingsContent.addView(makeToggleRow(
-            "Hide top status bar",
-            storage.hideStatusBar
-        ) { checked ->
-            storage.hideStatusBar = checked
-            applyStatusBarVisibility()
-            rootFrame.requestApplyInsets()
-        })
-        settingsContent.addView(makeToggleRow(
-            "Double-tap empty space for command bar",
-            storage.doubleTapCommandEnabled
-        ) { checked ->
-            storage.doubleTapCommandEnabled = checked
-        })
+            "detox" -> {
+                addSettingsSubheader(settingsContent, "BEHAVIOR")
+                settingsContent.addView(makeToggleRow(
+                    "4-digit pause on non-essential apps",
+                    storage.frictionEnabled
+                ) { checked -> storage.frictionEnabled = checked })
 
-        // Behavior & Detox
-        addSectionTitle("BEHAVIOR & DETOX")
-        settingsContent.addView(makeToggleRow(
-            "4-digit pause on non-essential apps",
-            storage.frictionEnabled
-        ) { checked -> storage.frictionEnabled = checked })
+                settingsContent.addView(makeToggleRow(
+                    "Auto-launch unique app match",
+                    storage.autoLaunchEnabled
+                ) { checked -> storage.autoLaunchEnabled = checked })
 
-        settingsContent.addView(makeToggleRow(
-            "Auto-launch unique app match",
-            storage.autoLaunchEnabled
-        ) { checked -> storage.autoLaunchEnabled = checked })
+                settingsContent.addView(makeToggleRow(
+                    "Direct call (skip dialer on call command)",
+                    storage.directCallEnabled
+                ) { checked ->
+                    storage.directCallEnabled = checked
+                    if (checked && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+                        pendingCallNumber = null
+                        requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_CALL_PHONE)
+                    }
+                })
 
-        settingsContent.addView(makeToggleRow(
-            "Direct call (skip dialer on call command)",
-            storage.directCallEnabled
-        ) { checked ->
-            storage.directCallEnabled = checked
-            if (checked && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-                pendingCallNumber = null
-                requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), REQ_CALL_PHONE)
+                if (mutedPkgs.isNotEmpty()) {
+                    addSettingsSubheader(settingsContent, "MUTED IN HUB (TAP TO UNMUTE)")
+                    mutedPkgs.forEach { pkg ->
+                        val label = resolvePackageLabel(pkg, appMap)
+                        settingsContent.addView(TextView(this).apply {
+                            text = "Unmute  $label"
+                            textSize = 14f
+                            typeface = currentUiFont()
+                            setTextColor(activeTheme.textPrimary)
+                            setPadding(dp(4), dp(8), dp(4), dp(8))
+                            setOnClickListener {
+                                mutedPkgs.remove(pkg)
+                                storage.saveMutedHubPackages(mutedPkgs)
+                                updateHubBadge()
+                                renderSettingsScreen()
+                            }
+                        })
+                    }
+                }
+
+                if (hiddenPkgs.isNotEmpty()) {
+                    addSettingsSubheader(settingsContent, "HIDDEN APPS (TAP TO RESTORE)")
+                    hiddenPkgs.forEach { pkg ->
+                        val label = resolvePackageLabel(pkg, appMap)
+                        settingsContent.addView(TextView(this).apply {
+                            text = "Restore  $label"
+                            textSize = 14f
+                            typeface = currentUiFont()
+                            setTextColor(activeTheme.textPrimary)
+                            setPadding(dp(4), dp(8), dp(4), dp(8))
+                            setOnClickListener {
+                                hiddenPkgs.remove(pkg)
+                                storage.saveHiddenPackages(hiddenPkgs)
+                                refreshDrawerList("")
+                                renderSettingsScreen()
+                            }
+                        })
+                    }
+                }
             }
-        })
 
-        // Permissions
-        addSectionTitle("PERMISSIONS")
-        val usageGranted = InsightsEngine.hasUsagePermission(this)
-        settingsContent.addView(makeSettingsActionRow(
-            if (usageGranted) "Usage Access (Insights)  ·  Enabled" else "Enable Usage Access for Insights"
-        ) {
-            safeStartActivity(
-                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
-                "Open Android Settings > Usage Access"
-            )
-        })
-        val notifGranted = NotificationHubService.isPermissionGranted(this)
-        settingsContent.addView(makeSettingsActionRow(
-            if (notifGranted) "Notification Hub  ·  Enabled" else "Enable Notification Hub Access"
-        ) {
-            safeStartActivity(
-                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
-                "Open Android Settings > Notification Access"
-            )
-        })
-        val contactsGranted = ContactsHelper.hasPermission(this)
-        settingsContent.addView(makeSettingsActionRow(
-            if (contactsGranted) "Contact Lookup (call/msg/wa)  ·  Enabled" else "Enable Contacts for call / msg / wa"
-        ) {
-            if (!contactsGranted) {
-                requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
-            } else {
-                showToast("Contacts lookup already enabled")
-            }
-        })
+            "system" -> {
+                addSettingsSubheader(settingsContent, "PERMISSIONS")
+                settingsContent.addView(makeSettingsActionRow(
+                    if (usageGranted) "Usage Access (Insights)  ·  Enabled" else "Enable Usage Access for Insights"
+                ) {
+                    safeStartActivity(
+                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                        "Open Android Settings > Usage Access"
+                    )
+                })
+                settingsContent.addView(makeSettingsActionRow(
+                    if (notifGranted) "Notification Hub  ·  Enabled" else "Enable Notification Hub Access"
+                ) {
+                    safeStartActivity(
+                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                        "Open Android Settings > Notification Access"
+                    )
+                })
+                settingsContent.addView(makeSettingsActionRow(
+                    if (contactsGranted) "Contact Lookup (call/msg/wa)  ·  Enabled" else "Enable Contacts for call / msg / wa"
+                ) {
+                    if (!contactsGranted) {
+                        requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+                    } else {
+                        showToast("Contacts lookup already enabled")
+                    }
+                })
 
-        val appMap = allApps.associateBy { it.packageName }
+                addSettingsSubheader(settingsContent, "BACKUP & RESTORE")
+                val backupRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                backupRow.addView(makeHalfButton("Export .json") {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, "minimalshell-backup.json")
+                    }
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_EXPORT_BACKUP)
+                    }.onFailure { showToast("File picker unavailable") }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
 
-        val mutedPkgs = storage.getMutedHubPackages()
-        if (mutedPkgs.isNotEmpty()) {
-            addSectionTitle("MUTED IN HUB (TAP TO UNMUTE)")
-            mutedPkgs.forEach { pkg ->
-                val label = resolvePackageLabel(pkg, appMap)
+                backupRow.addView(makeHalfButton("Import .json") {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_IMPORT_BACKUP)
+                    }.onFailure { showToast("File picker unavailable") }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                settingsContent.addView(backupRow)
+
+                addSettingsSubheader(settingsContent, "LAUNCHER")
                 settingsContent.addView(TextView(this).apply {
-                    text = "Unmute  $label"
-                    textSize = 14f
-                    typeface = currentUiFont()
-                    setTextColor(activeTheme.textPrimary)
-                    setPadding(dp(4), dp(8), dp(4), dp(8))
+                    text = "Set / Switch Default Home App"
+                    textSize = 15f
+                    gravity = Gravity.CENTER
+                    typeface = currentBoldFont()
+                    setTextColor(activeTheme.accentText)
+                    background = themeAccentDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
                     setOnClickListener {
-                        mutedPkgs.remove(pkg)
-                        storage.saveMutedHubPackages(mutedPkgs)
-                        updateHubBadge()
-                        renderSettingsScreen()
+                        safeStartActivity(Intent(Settings.ACTION_HOME_SETTINGS), "Open Android Settings > Default Apps")
                     }
                 })
             }
-        }
 
-        val hiddenPkgs = storage.getHiddenPackages()
-        if (hiddenPkgs.isNotEmpty()) {
-            addSectionTitle("HIDDEN APPS (TAP TO RESTORE)")
-            hiddenPkgs.forEach { pkg ->
-                val label = resolvePackageLabel(pkg, appMap)
+            "about" -> {
+                addSettingsSubheader(settingsContent, "COMMAND REFERENCE")
                 settingsContent.addView(TextView(this).apply {
-                    text = "Restore  $label"
-                    textSize = 14f
-                    typeface = currentUiFont()
-                    setTextColor(activeTheme.textPrimary)
-                    setPadding(dp(4), dp(8), dp(4), dp(8))
-                    setOnClickListener {
-                        hiddenPkgs.remove(pkg)
-                        storage.saveHiddenPackages(hiddenPkgs)
-                        refreshDrawerList("")
-                        renderSettingsScreen()
+                    text = """
+                        - buy milk       → Add To-Do on Home
+                        # gate code 4421 → Save quick Note
+                        !10m tea         → Start 10 min Timer
+                        focus 25m        → Focus countdown (silences Hub)
+                        alarm 07:30      → Set Alarm (supports am/pm)
+                        call mom         → Direct call contact or number
+                        msg mom hi       → Compose SMS
+                        wa mom hi        → Direct WhatsApp chat
+                        map coffee       → Search Google Maps
+                        torch            → Toggle rear flashlight
+                        wifi / bt / dnd  → Quick system settings
+                        glass / bg       → Toggle Liquid Glass / Wallpaper
+                        blur 12          → Set background blur (0–25)
+                        opacity 80       → Set background opacity (0–100%)
+                        ? query          → Web Search
+                        = 245 * 18       → Calc (tap → to copy)
+                        /cal · /hub      → Timeline Calendar / Hub
+                        /insights        → Screen Time Insights
+                    """.trimIndent()
+                    textSize = 12f
+                    typeface = currentMonoFont()
+                    setTextColor(activeTheme.textSecondary)
+                    setLineSpacing(dp(4).toFloat(), 1f)
+                    background = if (activeTheme.liquidGlass) {
+                        liquidGlassDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
+                    } else {
+                        roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
                     }
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                })
+
+                settingsContent.addView(TextView(this).apply {
+                    text = "MinimalShell v$versionName  ·  Offline-first  ·  Zero internet permission"
+                    textSize = 10.5f
+                    typeface = currentMonoFont()
+                    setTextColor(activeTheme.textSecondary)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(22), dp(4), dp(8))
                 })
             }
         }
 
-        // Backup & Restore
-        addSectionTitle("BACKUP & RESTORE")
-        val backupRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        if (animateDir != 0) {
+            settingsContent.animate().cancel()
+            settingsContent.alpha = 0.25f
+            settingsContent.translationX = dp(22 * animateDir).toFloat()
+            settingsContent.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(140L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        } else {
+            settingsContent.animate().cancel()
+            settingsContent.alpha = 1f
+            settingsContent.translationX = 0f
         }
-        backupRow.addView(makeHalfButton("Export .json") {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, "minimalshell-backup.json")
-            }
-            runCatching {
-                @Suppress("DEPRECATION")
-                startActivityForResult(intent, REQ_EXPORT_BACKUP)
-            }.onFailure { showToast("File picker unavailable") }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
 
-        backupRow.addView(makeHalfButton("Import .json") {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-            }
-            runCatching {
-                @Suppress("DEPRECATION")
-                startActivityForResult(intent, REQ_IMPORT_BACKUP)
-            }.onFailure { showToast("File picker unavailable") }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        settingsContent.addView(backupRow)
-
-        addSectionTitle("LAUNCHER")
-        settingsContent.addView(TextView(this).apply {
-            text = "Set / Switch Default Home App"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            typeface = currentBoldFont()
-            setTextColor(activeTheme.accentText)
-            background = themeAccentDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp, 12))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            setOnClickListener {
-                safeStartActivity(Intent(Settings.ACTION_HOME_SETTINGS), "Open Android Settings > Default Apps")
-            }
-        })
-
-        addSectionTitle("COMMAND REFERENCE")
-        settingsContent.addView(TextView(this).apply {
-            text = """
-                - buy milk       → Add To-Do on Home
-                # gate code 4421 → Save quick Note
-                !10m tea         → Start 10 min Timer
-                focus 25m        → Focus countdown (silences Hub)
-                alarm 07:30      → Set Alarm (supports am/pm)
-                call mom         → Direct call contact or number
-                msg mom hi       → Compose SMS
-                wa mom hi        → Direct WhatsApp chat
-                map coffee       → Search Google Maps
-                torch            → Toggle rear flashlight
-                wifi / bt / dnd  → Quick system settings
-                ? query          → Web Search
-                = 245 * 18       → Calc (tap → to copy)
-                /cal · /hub      → Timeline Calendar / Hub
-                /insights        → Screen Time Insights
-            """.trimIndent()
-            textSize = 12f
-            typeface = currentMonoFont()
-            setTextColor(activeTheme.textSecondary)
-            setLineSpacing(dp(4).toFloat(), 1f)
-            background = roundedDrawable(activeTheme.surface, activeTheme.border, minOf(activeTheme.cornerRadiusDp, 12), 1)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-        })
-
-        if (savedScrollY > 0) {
-            settingsLayer.post { settingsLayer.scrollTo(0, savedScrollY) }
-        }
+        settingsLayer.post { settingsLayer.scrollTo(0, savedScrollY) }
     }
 
     private fun makeFontChipSelectorRow(
@@ -4432,7 +5025,7 @@ class MainActivity : Activity() {
                     overlayBgImageView.setImageBitmap(overlayBmp)
                 }
                 val baseTheme = Themes.byId(storage.themeId)
-                val adapted = BackgroundManager.resolveTheme(baseTheme, storage.bgOpacity, bundle.samplePixels)
+                val adapted = BackgroundManager.resolveTheme(baseTheme, storage.bgOpacity, bundle.samplePixels, storage.bgContrastMode)
                     .copy(liquidGlass = liquidGlass)
                 if (adapted != activeTheme) {
                     activeTheme = adapted
@@ -4480,18 +5073,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun addBackgroundSettingsSection() {
+    private fun addBackgroundSettingsSection(target: LinearLayout = settingsContent) {
         settingsBgPreviewImage = null
         settingsBgPreviewClock = null
         settingsBgPreviewLabel = null
-        addSectionTitle("BACKGROUND")
+        addSettingsSubheader(target, "BACKGROUND")
 
         val hasBg = BackgroundManager.hasCustomBackground(this)
         val baseTheme = Themes.byId(storage.themeId)
         val cardRadius = minOf(activeTheme.cornerRadiusDp, 12)
 
         if (hasBg) {
-            // Live preview card over flat theme base (no pattern bleed)
             val previewCard = FrameLayout(this).apply {
                 background = roundedDrawable(baseTheme.bg, activeTheme.border, cardRadius, 1)
                 clipToOutline = true
@@ -4533,9 +5125,6 @@ class MainActivity : Activity() {
                 letterSpacing = 0.14f
                 gravity = Gravity.CENTER
             }
-            settingsBgPreviewClock = previewClock
-            settingsBgPreviewLabel = previewLabel
-            updateSettingsBgPreviewText(activeTheme)
             val previewPill = TextView(this).apply {
                 text = if (storage.bgLiquidGlass) "Liquid Glass" else "Classic Blur"
                 typeface = currentMonoFont()
@@ -4544,6 +5133,9 @@ class MainActivity : Activity() {
                 background = themeCardDrawable(activeTheme, minOf(activeTheme.cornerRadiusDp + 6, 20))
                 setPadding(dp(12), dp(4), dp(12), dp(4))
             }
+            settingsBgPreviewClock = previewClock
+            settingsBgPreviewLabel = previewLabel
+            updateSettingsBgPreviewText(activeTheme)
             sampleOverlay.addView(previewClock)
             sampleOverlay.addView(previewLabel)
             sampleOverlay.addView(
@@ -4569,15 +5161,24 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
-            settingsContent.addView(
+            target.addView(
                 previewCard,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(124)).apply {
                     bottomMargin = dp(8)
                 }
             )
 
-            // Opacity slider (live preview + adaptive theme update on release)
-            settingsContent.addView(
+            // Manual Contrast Override (Auto / Light Text / Dark Text)
+            target.addView(
+                makeChipSelectorRow("bg_contrast", BgContrastModes.ALL, storage.bgContrastMode) { mode ->
+                    storage.bgContrastMode = mode
+                    iconCache.invalidate()
+                    applyThemeToUI(reloadBackground = false)
+                    renderSettingsScreen()
+                }
+            )
+
+            target.addView(
                 makeSettingsSliderCard(
                     label = "Opacity",
                     max = 100,
@@ -4591,7 +5192,8 @@ class MainActivity : Activity() {
                         settingsBgPreviewImage?.alpha = a
                         val liveTheme = BackgroundManager.resolveThemeFromCache(
                             Themes.byId(storage.themeId),
-                            value
+                            value,
+                            storage.bgContrastMode
                         ).copy(liquidGlass = storage.bgLiquidGlass)
                         updateSettingsBgPreviewText(liveTheme)
                         if (finished && liveTheme != activeTheme) {
@@ -4603,8 +5205,7 @@ class MainActivity : Activity() {
                 )
             )
 
-            // Blur slider
-            settingsContent.addView(
+            target.addView(
                 makeSettingsSliderCard(
                     label = "Blur",
                     max = 25,
@@ -4617,22 +5218,23 @@ class MainActivity : Activity() {
                 )
             )
 
-            settingsContent.addView(
+            target.addView(
                 makeToggleRow("Liquid Glass style", storage.bgLiquidGlass) { checked ->
+                    rootFrame.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     storage.bgLiquidGlass = checked
                     applyThemeToUI()
                     renderSettingsScreen()
                 }
             )
 
-            settingsContent.addView(makeSettingsActionRow("Change Background Image") {
+            target.addView(makeSettingsActionRow("Change Background Image") {
                 launchBackgroundPicker()
             })
-            settingsContent.addView(makeSettingsActionRow("Remove Background") {
+            target.addView(makeSettingsActionRow("Remove Background") {
                 bgBlurRunnable?.let { mainHandler.removeCallbacks(it) }
                 bgLoadToken++
                 BackgroundManager.clearBackground(this)
-                activeTheme = Themes.byId(storage.themeId)
+                activeTheme = Themes.byId(storage.themeId).copy(liquidGlass = storage.bgLiquidGlass)
                 iconCache.invalidate()
                 applyThemeToUI()
                 renderSettingsScreen()
@@ -4641,11 +5243,12 @@ class MainActivity : Activity() {
 
             applyCustomBackground()
         } else {
-            settingsContent.addView(makeSettingsActionRow("Choose Background Image") {
+            target.addView(makeSettingsActionRow("Choose Background Image") {
                 launchBackgroundPicker()
             })
-            settingsContent.addView(
+            target.addView(
                 makeToggleRow("Liquid Glass style", storage.bgLiquidGlass) { checked ->
+                    rootFrame.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     storage.bgLiquidGlass = checked
                     applyThemeToUI()
                     renderSettingsScreen()
@@ -4701,6 +5304,9 @@ class MainActivity : Activity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
                     if (!fromUser) return
+                    if (value == 0 || value == max) {
+                        sb?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    }
                     valueText.text = formatValue(value)
                     onChanged(value, false)
                 }

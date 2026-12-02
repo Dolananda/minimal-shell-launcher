@@ -184,16 +184,30 @@ object BackgroundManager {
         val homeBmp = if (homeRadius == 0) {
             base
         } else {
-            val scaled = Bitmap.createScaledBitmap(base, downW, downH, true)
+            // Progressive curve: 1/2-scale gentle steps for 1..10, seamless handoff to 1/4-scale for 11..25
+            val (scaleDiv, kernel, passes) = when (homeRadius) {
+                1 -> Triple(2, 1, 1)
+                2 -> Triple(2, 1, 2)
+                3 -> Triple(2, 1, 3)
+                4 -> Triple(2, 2, 2)
+                5 -> Triple(2, 2, 3)
+                6 -> Triple(2, 3, 2)
+                7 -> Triple(2, 3, 3)
+                8 -> Triple(2, 4, 3)
+                9 -> Triple(2, 5, 3)
+                10 -> Triple(2, 6, 3)
+                else -> Triple(4, (homeRadius - 8).coerceAtLeast(3), blurPasses)
+            }
+            val targetW = (base.width / scaleDiv).coerceAtLeast(32)
+            val targetH = (base.height / scaleDiv).coerceAtLeast(32)
+            val scaled = Bitmap.createScaledBitmap(base, targetW, targetH, true)
             val mutable = if (scaled === base || !scaled.isMutable) {
                 scaled.copy(Bitmap.Config.ARGB_8888, true).also {
                     if (scaled !== base) scaled.recycle()
                 }
             } else scaled
             if (mutable !== base) base.recycle()
-            val scaleFactor = if (liquidGlass) 0.70f else 0.60f
-            val kernel = ((homeRadius * scaleFactor).roundToInt()).coerceAtLeast(1)
-            boxBlurInPlace(mutable, kernel, passes = blurPasses)
+            boxBlurInPlace(mutable, kernel, passes = passes)
             if (liquidGlass) applyLiquidVibrancy(mutable)
             mutable
         }
@@ -222,14 +236,24 @@ object BackgroundManager {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             colorFilter = ColorMatrixColorFilter(sat)
         }
-        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return
         Canvas(bitmap).drawBitmap(copy, 0f, 0f, paint)
         copy.recycle()
     }
 
-    fun resolveThemeFromCache(baseTheme: LauncherTheme, opacityPercent: Int): LauncherTheme {
+    fun resolveThemeFromCache(
+        baseTheme: LauncherTheme,
+        opacityPercent: Int,
+        contrastMode: String = BgContrastModes.AUTO
+    ): LauncherTheme {
+        if (contrastMode == BgContrastModes.LIGHT_TEXT) {
+            return if (baseTheme.isLight) buildDarkVariant(baseTheme, 0.08) else baseTheme
+        }
+        if (contrastMode == BgContrastModes.DARK_TEXT) {
+            return if (baseTheme.isLight) baseTheme else buildLightVariant(baseTheme, 0.85)
+        }
         val samples = cachedSamplePixels ?: return baseTheme
-        return resolveTheme(baseTheme, opacityPercent, samples)
+        return resolveTheme(baseTheme, opacityPercent, samples, contrastMode)
     }
 
     /**
@@ -240,8 +264,15 @@ object BackgroundManager {
     fun resolveTheme(
         baseTheme: LauncherTheme,
         opacityPercent: Int,
-        samplePixels: IntArray?
+        samplePixels: IntArray?,
+        contrastMode: String = BgContrastModes.AUTO
     ): LauncherTheme {
+        if (contrastMode == BgContrastModes.LIGHT_TEXT) {
+            return if (baseTheme.isLight) buildDarkVariant(baseTheme, 0.08) else baseTheme
+        }
+        if (contrastMode == BgContrastModes.DARK_TEXT) {
+            return if (baseTheme.isLight) baseTheme else buildLightVariant(baseTheme, 0.85)
+        }
         if (samplePixels == null || samplePixels.isEmpty() || opacityPercent <= 2) {
             return baseTheme
         }

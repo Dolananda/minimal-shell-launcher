@@ -56,7 +56,11 @@ class InsightsView(
         currentTheme = theme
         currentFont = fontOverride
         currentRange = range
-        background = context.themeBackdropDrawable(theme)
+        background = if (BackgroundManager.hasCustomBackground(context)) {
+            null
+        } else {
+            context.themeBackdropDrawable(theme)
+        }
         rootCol.removeAllViews()
         addHeaderAndTabs()
         rootCol.addView(TextView(context).apply {
@@ -76,7 +80,11 @@ class InsightsView(
         currentTheme = theme
         currentFont = fontOverride
         currentRange = snapshot.range
-        background = context.themeBackdropDrawable(theme)
+        background = if (BackgroundManager.hasCustomBackground(context)) {
+            null
+        } else {
+            context.themeBackdropDrawable(theme)
+        }
         rootCol.removeAllViews()
 
         addHeaderAndTabs()
